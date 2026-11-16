@@ -12,10 +12,11 @@
       url = "github:agavra/tuicr";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    herdr.url = "github:herdrdev/herdr/v0.9.5";
   };
 
   outputs =
-    { nixpkgs, home-manager, tuicr, ... }:
+    { nixpkgs, home-manager, tuicr, herdr, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -23,7 +24,7 @@
       mkHome = modules: home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
         extraSpecialArgs = {
-          inherit system tuicr;
+          inherit system tuicr herdr;
         };
         modules = modules;
       };

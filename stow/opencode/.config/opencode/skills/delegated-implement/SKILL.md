@@ -1,6 +1,6 @@
 ---
 name: delegated-implement
-description: delegated-implement orchestrates spec-ticket implementation by delegating each ticket to a fresh implement subagent and risk-based reviews to fresh code-review subagents. Use after to-tickets when the user wants autonomous multi-ticket execution.
+description: delegated-implement orchestrates spec-ticket implementation by delegating each ticket to a fresh implement subagent, requiring TDD and tests per ticket, then batching review across the completed scope. Use after to-tickets when the user wants autonomous multi-ticket execution.
 ---
 
 # Delegated Implement
@@ -34,8 +34,8 @@ If the spec or ticket set is ambiguous, ask one short clarifying question before
 
 Before mutating files for a feature/spec with multiple tickets, always offer the user these approval scopes:
 
-- Approve one ticket: implement and review only the next unblocked frontier ticket, then stop and report status.
-- Approve all tickets for this spec: run the full connected ticket loop until every ticket is `done` or no unblocked ticket remains.
+- Approve one ticket: implement the next unblocked frontier ticket with TDD, run its tests, review it, then stop and report status.
+- Approve all tickets for this spec: implement tickets sequentially with TDD and tests after each ticket, placing each verified ticket in `review`; once all tickets are in `review` or no further ticket can be implemented, run one aggregate review of the scope.
 
 Use explicit approval tokens that name both the plan and scope, for example:
 
@@ -46,13 +46,13 @@ If the user approves without a scope, ask one short follow-up question instead o
 
 ## Orchestration Loop
 
-For `one-ticket` approval, run the loop once for the next unblocked frontier ticket and run review before stopping. For `all-tickets` approval, repeat until every connected ticket is `done` or no unblocked ticket remains:
+For `one-ticket` approval, implement and test the next unblocked frontier ticket, then review it before stopping. For `all-tickets` approval, implement tickets sequentially until every connected ticket is in `review` or no further ticket can be implemented; then review the accumulated changes once:
 
 1. Read the spec, feature `activity.md`, and tickets under `issues/`.
-2. Select the next frontier ticket whose blockers are `done`.
+2. Select the next frontier ticket whose blockers are complete enough for its implementation to proceed. A blocker already implemented and in `review` counts as implementation-complete for this purpose; do not wait for the aggregate review to continue downstream tickets.
 3. Confirm only one ticket is being claimed in the active checkout unless the user explicitly approved parallel claims.
 4. Delegate implementation to a fresh subagent context.
-5. Require the implementation subagent to use the `implement` skill.
+5. Require the implementation subagent to load and follow both `implement` and `tdd`. Use the TDD red-green-refactor loop for the ticket: establish a failing test for the behavior, implement the smallest change that makes it pass, refactor, and rerun relevant tests.
 6. Require the implementation subagent to return:
    - Ticket handled.
    - Summary of behavior changed.
@@ -60,35 +60,30 @@ For `one-ticket` approval, run the loop once for the next unblocked frontier tic
    - Verification commands and outcomes.
    - Ticket/activity updates made.
    - Risks, skipped checks, or blockers.
-7. Decide whether this ticket needs immediate review or whether review can be deferred under Review Cadence.
-8. For immediate review, delegate review to a separate fresh subagent context and require the review subagent to use the `code-review` skill.
-9. Review the findings and decide which fixes are required.
-10. Apply or delegate only necessary fixes. Not every suggestion must be implemented.
-11. Run a fresh review subagent again after accepted fixes when required fixes materially changed the reviewed diff.
-12. Mark the ticket `done` only when implementation, verification, accepted fixes, and review are complete. If review is deferred, keep the ticket in `review` and record the deferral in `activity.md`.
+7. Confirm the TDD cycle and targeted tests passed. If they fail, resolve the failure or stop with the ticket blocked; do not mark it ready for review.
+8. Update ticket metadata/status to `review` and record implementation, test results, and that review is deferred to the scope-level review in `activity.md`.
+9. Continue with the next unblocked ticket. Do not run a review between tickets, including for high-risk tickets; preserve the individual ticket summaries and test results for the aggregate review.
 
-Before ending any approved scope, run a final review over all unreviewed or deferred changes in that scope. Deferred tickets may be marked `done` only after that final review covers them and required fixes are complete.
+After ticket implementation is complete (or no further ticket can be implemented), delegate one aggregate review to a fresh subagent context using `code-review`. Include all in-scope ticket paths, the connected spec, the full accumulated diff/fixed point, per-ticket implementation summaries, and test outcomes. The aggregate review must assess both repository standards and spec/ticket conformance across the combined changes.
+
+After aggregate review, triage findings and apply required fixes. Rerun relevant tests after fixes. Run another review only if accepted fixes materially change the reviewed diff. Mark tickets `done` only when the aggregate review covers their changes and required fixes are complete. Keep tickets `review` if blocked or not covered, and report why. Once the review and required fixes are complete, follow `implement`'s Git Discipline: commit only verified in-scope changes on a confirmed non-default feature branch; never push. If the default branch cannot be determined, leave changes uncommitted.
 
 If review still has material findings after the second pass, continue fix-review cycles when the path is clear. Stop and ask the user when a finding conflicts with the spec, requires product judgment, or would expand scope.
 
 ## Review Cadence
 
-A review subagent is required after the final ticket or final code change in the approved scope.
+For all-ticket scope, review is batched: one review subagent is required after all implementable tickets are in `review`, or when no further ticket can be implemented. Do not review per ticket based on risk; the batched review covers every ticket in scope together.
 
-Per-ticket review is optional based on risk. Before skipping a per-ticket review, the orchestrator must record the reason in the feature `activity.md` and keep the ticket out of `done` until a later review covers it.
+For one-ticket scope, review that ticket before stopping. If implementation is blocked before all tickets reach `review`, review the completed changes in the scope before ending, and clearly report tickets that remain blocked or unimplemented.
 
-Run immediate review when the ticket changes storage format, verification or integrity behavior, public CLI/API behavior, broad shared abstractions, or when tests are failing/skipped, scope is ambiguous, or the change is large enough that delayed review would be hard to isolate.
-
-Review may be deferred for documentation-only, narrow mechanical, test-only, or low-risk dependent slices.
-
-A ticket with deferred review may be marked `review`, but not `done`. Mark it `done` only after a review has covered that ticket's diff and required fixes are complete.
+Passing tests are required after each ticket, regardless of risk. If tests cannot run, document the blocker and keep the ticket out of `review` until the implementation is verified or explicitly stopped as blocked. TDD test-first progression is required unless the applicable `tdd` skill explicitly identifies a case where a test-first slice is not feasible; document any such exception and the substitute verification.
 
 ## Implementation Delegation Prompt
 
 When delegating implementation, include:
 
 ```text
-Load and follow the `implement` skill. You are in a fresh context. Implement exactly this ticket against the connected spec without redesigning the plan.
+Load and follow both the `implement` and `tdd` skills. You are in a fresh context. Implement exactly this ticket against the connected spec without redesigning the plan. Use a test-first red-green-refactor cycle, then run targeted tests before reporting completion.
 
 Inputs:
 - Spec: <path>
@@ -100,8 +95,10 @@ Rules:
 - Preserve unrelated worktree changes.
 - Claim only this ticket.
 - Update ticket metadata, acceptance criteria, and activity log as required by `implement`.
-- Run targeted verification and broader checks when feasible.
-- Do not commit unless explicitly requested.
+- Write or adapt a behavior test first and run it to confirm it fails for the intended reason; implement the change; refactor; rerun the focused test and relevant ticket-level test suite.
+- Report exact test commands and outcomes. If test-first work or tests cannot be completed, explain the blocker and do not mark the ticket ready for review.
+- Mark the ticket `review` after implementation and tests pass. Record in `activity.md` that review is deferred to the aggregate review for this scope.
+- Do not commit before aggregate review; afterward follow `implement`'s Git Discipline. Never push.
 
 Return only:
 - Ticket handled.
@@ -117,18 +114,20 @@ Return only:
 When delegating review, include:
 
 ```text
-Load and follow the `code-review` skill. You are in a fresh context. Review the implementation for this ticket against both repo standards and the connected spec.
+Load and follow the `code-review` skill. You are in a fresh context. Review all accumulated implementation changes in this approved scope against repository standards and the connected spec/tickets. This is one aggregate review, not a per-ticket review.
 
 Inputs:
 - Fixed point/ref for the diff: <ref>
 - Spec: <path>
-- Ticket: <path or list of deferred ticket paths>
-- Implementation summary: <summary>
+- Tickets: <all in-scope ticket paths>
+- Per-ticket implementation summaries and test outcomes: <summaries>
+- Scope: <one-ticket or all-tickets>
 - Repo root: <path>
 
 Rules:
 - Keep Standards and Spec findings separate.
 - Cite file/line and spec/ticket references.
+- Review the combined diff for interactions across ticket boundaries as well as each ticket's acceptance criteria.
 - Do not modify files.
 - Do not spawn recursive review calls.
 
@@ -152,16 +151,16 @@ Apply required fixes. Apply optional fixes only when cheap and clearly beneficia
 - Do not claim multiple tickets concurrently in one checkout unless explicitly approved.
 - Preserve unrelated user or agent changes.
 - Stop for user input on merge conflicts, ambiguous blockers, unclear product choices, or review findings that change scope.
-- Do not commit, stage, push, or create PRs unless explicitly requested.
+- Do not push or create PRs. Commit only under `implement`'s Git Discipline after aggregate review and required fixes; stage only intended changes.
 
 ## Completion
 
 When the loop ends, report:
 
-- Tickets completed.
-- Tickets blocked, skipped, or left in deferred review, with reasons.
-- Reviews run and worst remaining finding per ticket.
+- Tickets implemented and tested, and their final status.
+- Tickets blocked, skipped, or left in `review`, with reasons.
+- Aggregate review findings, required fixes completed, and any remaining material findings.
 - Verification commands run.
 - Remaining risks.
 
-If all connected tickets are complete, update the feature `activity.md` with the final outcome.
+If all connected tickets are complete, update the feature `activity.md` with the final outcome, including the aggregate review scope and test verification. If changes were made to this skill, tell the user to quit and restart opencode for the updated skill to load.

@@ -1,4 +1,4 @@
-{ pkgs, lib, system, tuicr, ... }:
+{ pkgs, lib, system, tuicr, herdr, ... }:
 
 
 {
@@ -77,6 +77,7 @@
     yazi
     pv
     tuicr.packages.${system}.default
+    herdr.packages.${system}.default
   ];
 
   home.stateVersion = "25.05";

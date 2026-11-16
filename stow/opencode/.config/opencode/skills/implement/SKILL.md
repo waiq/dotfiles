@@ -51,9 +51,11 @@ For Go work, prefer behavior tests at package APIs, HTTP handlers, repositories 
 
 ## Git Discipline
 
-- Do not commit unless the user explicitly asks for a commit.
 - Preserve unrelated worktree changes.
-- If committing is requested, inspect status, diff, and recent log first; stage only intended files.
+- After implementation and required review/fixes are complete, commit the intended changes if and only if the current branch is confirmed to be a feature branch, not the repository's default branch or a protected `main`/`master` branch.
+- Determine the repository's default branch from its configured remote HEAD when available. If the default branch cannot be determined, or the current branch is `main` or `master`, do not commit.
+- Before committing, inspect status, diff, and recent log; stage only files changed for this task. Do not include unrelated user work.
+- Never push, regardless of branch or user request in the implementation workflow.
 - In parallel-agent workflows, prefer separate worktrees when practical. Never assume the checkout is private.
 
 ## Completion
