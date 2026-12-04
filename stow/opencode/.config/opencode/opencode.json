@@ -10,7 +10,9 @@
     },
     "read": {
       "*.env": "deny",
+      "*.envrc": "deny",
       "*.env.*": "deny",
+      "*.envrc.*": "deny",
       "*.env.example": "allow",
       "*": "allow"
     }
