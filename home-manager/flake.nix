@@ -13,10 +13,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     herdr.url = "github:herdrdev/herdr/v0.9.5";
+    frostline = {
+      url = "git+ssh://git@github.com/waiq/frostline?ref=nix-support";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, home-manager, tuicr, herdr, ... }:
+    { nixpkgs, home-manager, tuicr, herdr, frostline, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -24,7 +28,7 @@
       mkHome = modules: home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
         extraSpecialArgs = {
-          inherit system tuicr herdr;
+          inherit system tuicr herdr frostline;
         };
         modules = modules;
       };
