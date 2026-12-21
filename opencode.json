@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "datadog": {
+      "type": "remote",
+      "url": "https://mcp.datadoghq.eu/v1/mcp",
+      "headers": {
+        "X-Datadog-MCP-Referrer-Name": "opencode-plugin",
+        "X-Datadog-MCP-Referrer-Version": "0.8.2"
+      },
+      "oauth": {}
+    }
+  }
+}

@@ -1,0 +1,110 @@
+#!/bin/bash
+# An nvim-style jumplist for tmux sessions, backed by frostline.
+#
+# Usage:
+#   tmux-jump record <client> <session-id>   append a visit (tmux hook)
+#   tmux-jump back <client>                  jump to an older session   (M-o)
+#   tmux-jump forward <client>               jump to a newer session    (M-i)
+#
+# frostline knows nothing about tmux: it only sees opaque keys and byte values.
+# All tmux knowledge lives here. Three keys are kept per client:
+#
+#   tmux/jump/<client>/trail   append-only visit log; `history` IS the stack
+#   tmux/jump/<client>/cursor  how many steps back we are now (0 = present)
+#   tmux/jump/<client>/expect  session we are navigating to, so `record` can
+#                              tell our own switches from the user's
+#
+# Sessions are stored as tmux session ids ($3), not names: stable across
+# renames, no spaces to parse, and checkable with `has-session`.
+
+set -uo pipefail
+
+FROSTLINE=${FROSTLINE_BIN:-frostline}
+STORE=${TMUX_JUMP_STORE:-$HOME/.local/share/tmux/jump.store}
+DEPTH=${TMUX_JUMP_DEPTH:-200}
+
+fl() { "$FROSTLINE" --store "$STORE" "$@"; }
+
+# Create the store on first use so there is no separate setup step.
+[ -d "$STORE" ] || {
+    mkdir -p "$(dirname "$STORE")"
+    fl init >/dev/null 2>&1
+}
+
+key_for() { printf 'tmux/jump/%s/%s' "$1" "$2"; }
+
+read_key() { fl get --key "$(key_for "$1" "$2")" 2>/dev/null; }
+
+write_key() { fl put --key "$(key_for "$1" "$2")" --value "$3" >/dev/null 2>&1; }
+
+# Newest-first list of visited session ids, one per line.
+trail() {
+    fl history --key "$(key_for "$1" trail)" --limit "$DEPTH" 2>/dev/null |
+        sed -n 's/^op=put .* value=\(.*\)$/\1/p'
+}
+
+alive() { tmux has-session -t "$1" 2>/dev/null; }
+
+cursor_of() {
+    local value
+    value=$(read_key "$1" cursor)
+    case $value in
+    '' | *[!0-9]*) printf '0' ;;
+    *) printf '%s' "$value" ;;
+    esac
+}
+
+# Move the cursor by $2 (+1 back, -1 forward), skipping sessions that no longer
+# exist, then switch the client there. Stops at either end of the stack.
+navigate() {
+    local client=$1 step=$2
+    local entries index target
+
+    mapfile -t entries < <(trail "$client")
+    [ "${#entries[@]}" -gt 0 ] || exit 0
+
+    index=$(cursor_of "$client")
+    while :; do
+        index=$((index + step))
+        [ "$index" -ge 0 ] || exit 0
+        [ "$index" -lt "${#entries[@]}" ] || exit 0
+        target=${entries[$index]}
+        if [ -n "$target" ] && alive "$target"; then
+            break
+        fi
+    done
+
+    write_key "$client" expect "$target"
+    write_key "$client" cursor "$index"
+    tmux switch-client -c "$client" -t "$target"
+}
+
+case ${1:-} in
+record)
+    client=${2:-}
+    [ -n "$client" ] || exit 0
+    # Resolve the session id here rather than taking it from the hook. tmux
+    # expands #{session_id} to "$7", which run-shell's shell would then expand
+    # as a positional parameter and mangle into "" or "7". A client name has no
+    # "$" in it, so it survives the round trip intact.
+    session=${3:-$(tmux display-message -p -c "$client" -F '#{session_id}' 2>/dev/null)}
+    [ -n "$session" ] || exit 0
+    if [ "$(read_key "$client" expect)" = "$session" ]; then
+        # Our own switch: consume the token and leave trail and cursor intact,
+        # so repeated `back` walks down the stack instead of ping-ponging.
+        write_key "$client" expect -
+        exit 0
+    fi
+    # A real jump: the top of the stack becomes "now" again.
+    write_key "$client" cursor 0
+    # frostline deduplicates identical consecutive values, so re-entering the
+    # same session appends nothing.
+    write_key "$client" trail "$session"
+    ;;
+back) navigate "${2:?client required}" 1 ;;
+forward) navigate "${2:?client required}" -1 ;;
+*)
+    echo "usage: tmux-jump {record <client> <session-id>|back <client>|forward <client>}" >&2
+    exit 64
+    ;;
+esac
