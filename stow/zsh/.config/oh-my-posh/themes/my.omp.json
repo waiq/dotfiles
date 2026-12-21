@@ -58,6 +58,18 @@
           "properties": {
             "cache_duration": "none"
           },
+          "template": "{{ if .Env.FROSTLINE_PROFILE }}\uf084 {{ .Env.FROSTLINE_PROFILE }} {{ end }}",
+          "foreground": "p:terminal-green",
+          "type": "text",
+          "style": "plain",
+          "foreground_templates": [
+            "{{ if eq .Env.FROSTLINE_PROFILE \"prod\" }}p:terminal-red{{ end }}"
+          ]
+        },
+        {
+          "properties": {
+            "cache_duration": "none"
+          },
           "template": "\uf105",
           "foreground": "p:terminal-red",
           "type": "text",

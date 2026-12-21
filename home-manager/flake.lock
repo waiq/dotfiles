@@ -49,16 +49,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796378576,
-        "narHash": "sha256-RABUq8vKvep/odU8rmQF8apHkAAvdCl0Pc3TCl/9vpY=",
-        "ref": "nix-support",
-        "rev": "239ce275dd9e0e988110d17c0646c56e62188c64",
-        "revCount": 49,
+        "lastModified": 1797867335,
+        "narHash": "sha256-ZxV+v7ryKVMhxegJhYPCqHHXWzlgllemvZZma9hkmBg=",
+        "ref": "main",
+        "rev": "0d160892b5f93d3855c0946f383b9c17808d84b8",
+        "revCount": 55,
         "type": "git",
         "url": "ssh://git@github.com/waiq/frostline"
       },
       "original": {
-        "ref": "nix-support",
+        "ref": "main",
         "type": "git",
         "url": "ssh://git@github.com/waiq/frostline"
       }
