@@ -2,6 +2,7 @@ require 'core.options' -- Load general options
 require 'core.keymaps' -- Load general keymaps
 require 'core.snippets' -- Load general snippets
 require 'core.commands' -- Load general user commands
+require 'core.filetypes' -- Load filetype detection rules
 require 'core.ocaml' -- Load OCaml project helpers
 
 -- Set up the Lazy plugin manager
