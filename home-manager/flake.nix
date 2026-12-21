@@ -14,7 +14,7 @@
     };
     herdr.url = "github:herdrdev/herdr/v0.9.5";
     frostline = {
-      url = "git+ssh://git@github.com/waiq/frostline?ref=nix-support";
+      url = "git+ssh://git@github.com/waiq/frostline?ref=main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
