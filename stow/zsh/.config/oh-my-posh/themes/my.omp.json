@@ -58,12 +58,13 @@
           "properties": {
             "cache_duration": "none"
           },
-          "template": "{{ if .Env.FROSTLINE_PROFILE }}\uf084 {{ .Env.FROSTLINE_PROFILE }} {{ end }}",
+          "template": "{{ if .Env.FROSTLINE_PROFILE }}\uf084 {{ .Env.FROSTLINE_PROFILE }}{{ if ne .Env.FROSTLINE_PROFILE_STATE \"loaded\" }} \uf071{{ end }} {{ end }}",
           "foreground": "p:terminal-green",
           "type": "text",
           "style": "plain",
           "foreground_templates": [
-            "{{ if eq .Env.FROSTLINE_PROFILE \"prod\" }}p:terminal-red{{ end }}"
+            "{{ if eq .Env.FROSTLINE_SEVERITY \"danger\" }}p:terminal-red{{ end }}",
+            "{{ if eq .Env.FROSTLINE_SEVERITY \"warn\" }}p:terminal-yellow{{ end }}"
           ]
         },
         {
