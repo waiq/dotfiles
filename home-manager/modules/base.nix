@@ -114,6 +114,17 @@
       OLLAMA_CONTEXT_LENGTH = "32768";
       # Avoid re-loading a 19GB model between prompts.
       OLLAMA_KEEP_ALIVE = "30m";
+      # ggml's Vulkan backend enqueues a whole graph before waiting on it, so
+      # i915's ~20s per-request watchdog applies to the entire graph. A 30B MoE
+      # on this iGPU exceeds that: the kernel cancels the request, preemption
+      # times out, and the GPU hang bans the context, after which every submit
+      # fails with ErrorDeviceLost until the runner restarts. Serializing
+      # submissions keeps each one inside the watchdog budget.
+      # See https://github.com/ggml-org/llama.cpp/issues/27634
+      GGML_VK_SERIALIZE_SUBMISSIONS = "1";
+      # Flash attention on Mesa/ANV is a separate, independently reported
+      # device-lost path. Not sufficient on its own, but free to disable here.
+      OLLAMA_FLASH_ATTENTION = "0";
     };
   };
 }
