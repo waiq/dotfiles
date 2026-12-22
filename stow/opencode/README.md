@@ -6,6 +6,13 @@ Current contents:
 - `~/.config/opencode/AGENTS.md`
 - `~/.config/opencode/opencode.json`
 - `~/.config/opencode/skills/*`
+- `~/.config/opencode/agents/*`
+
+Local agents:
+- `~/.config/opencode/agents/local.md` — runs against the local Ollama server
+  managed by Home Manager (`services.ollama` in `home-manager/modules/base.nix`).
+  No provider config is needed in `opencode.json`: OpenCode discovers
+  `127.0.0.1:11434` by itself. Requires `ollama pull qwen3-coder:30b`.
 
 Local architecture skills:
 - `~/.config/opencode/skills/improve-codebase-architecture`

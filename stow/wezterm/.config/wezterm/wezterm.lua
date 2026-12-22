@@ -11,7 +11,10 @@ config.enable_tab_bar = false
 
 config.audible_bell = "Disabled"
 
-config.enable_csi_u_key_encoding = true
+-- Kitty keyboard protocol: lets apps distinguish Ctrl+Enter, Shift+Enter etc.
+-- from a plain Enter, which a terminal otherwise cannot do. Replaces the
+-- deprecated enable_csi_u_key_encoding; the two cannot both be enabled.
+config.enable_kitty_keyboard = true
 
 config.font = wezterm.font("JetBrainsMono Nerd Font")
 
