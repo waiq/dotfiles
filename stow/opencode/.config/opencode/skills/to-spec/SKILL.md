@@ -91,3 +91,7 @@ Use as few seams as possible. One good seam is better than several brittle ones.
 - Out-of-scope items are concrete.
 - Acceptance criteria are observable and not already true at the base commit.
 - The spec is dense enough for `to-tickets` to slice without re-interviewing the user.
+
+## Notify
+
+A spec ends at a decision point: it is a draft awaiting approval, or it is blocked on a question only the user can answer. Either way, send the matching notification and keep the pending-feedback queue accurate, per the `notification` skill.

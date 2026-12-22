@@ -72,3 +72,7 @@ The CodeScene pass complements Standards; it does not replace Spec review.
 ```
 
 If there are no findings, state that explicitly and name residual risks or testing gaps.
+
+## Notify
+
+A finished review is a completed run: send a completion notification per the `notification` skill, naming the worst finding per axis. If the review stops early because it needs a decision from the user, send a feedback-needed notification and record the request in the pending-feedback queue instead.

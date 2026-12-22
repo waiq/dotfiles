@@ -54,6 +54,8 @@ Present the proposed ticket list to the user first:
 
 Do not write ticket files until the breakdown is approved or the user has already delegated execution under an approved plan.
 
+Because this step blocks on the user, send a feedback-needed notification and record the request in the pending-feedback queue, per the `notification` skill. Send a completion notification once the tickets are written.
+
 ## Ticket Template
 
 ```markdown

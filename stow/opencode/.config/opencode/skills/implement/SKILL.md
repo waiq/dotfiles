@@ -66,3 +66,4 @@ Before reporting done:
 - Set ticket `Status: review` or `done` depending on whether review has happened.
 - Append verification commands and outcomes to `activity.md`.
 - Summarize remaining risks or skipped checks.
+- Send a completion notification and update the pending-feedback queue, per the `notification` skill. If the run ends blocked instead of done, send a feedback-needed notification and record the exact request in the queue.
