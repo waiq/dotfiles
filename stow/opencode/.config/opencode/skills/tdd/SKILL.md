@@ -58,7 +58,7 @@ Before writing any code:
 - [ ] Identify opportunities for [deep modules](deep-modules.md) (small interface, deep implementation)
 - [ ] Design interfaces for [testability](interface-design.md)
 - [ ] List the behaviors to test (not implementation steps)
-- [ ] Get user approval on the plan
+- [ ] Reach consensus with the user on the plan's goal and scope; a short affirmative reply (such as `approve`) authorizes the full agreed plan
 
 Ask: "What should the public interface look like? Which behaviors are most important to test?"
 

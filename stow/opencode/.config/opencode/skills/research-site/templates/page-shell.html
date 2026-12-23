@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{PAGE_DESCRIPTION}}">
+  <title>{{PAGE_TITLE}} — {{SITE_TITLE}}</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="topbar">
+    <a class="brand" href="index.html">{{SITE_TITLE}}</a>
+    <nav class="nav" aria-label="Main navigation">
+      <!-- Generate one relative link per page; mark only this page aria-current="page". -->
+      {{SITE_NAVIGATION}}
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <header class="page-head">
+    <p class="eyebrow">{{PAGE_TYPE_OR_REVIEW_DATE}}</p>
+    <h1>{{PAGE_HEADING}}</h1>
+    <p class="lede">{{PAGE_INTRODUCTION}}</p>
+    <p><strong>Audience:</strong> {{AUDIENCE}}. <strong>Outcome:</strong> {{EXPECTED_OUTCOME}}.</p>
+  </header>
+  <section class="panel">
+    <h2>{{SECTION_HEADING}}</h2>
+    <p>{{EVIDENCE-BACKED_CONTENT_WITH_NEARBY_SOURCE_LINKS}}</p>
+  </section>
+  <nav class="page-nav" aria-label="Page navigation">
+    <a href="{{PREVIOUS_PAGE}}">← Previous: {{PREVIOUS_LABEL}}</a>
+    <a href="{{NEXT_PAGE}}">Next: {{NEXT_LABEL}} →</a>
+  </nav>
+  <footer>
+    Sources and link-check dates: <a href="references.html">references</a>.
+    Review discussion: <a href="meeting-log.html">agent meeting log</a>.
+  </footer>
+</main>
+</body>
+</html>

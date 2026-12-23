@@ -8,17 +8,13 @@ Be concise, direct, and practical. Prefer readable, pedagogical implementation o
 - Preserve user work. Never revert, reset, or modify changes you did not make unless explicitly requested.
 - Keep implementation quality high: clear naming, simple control flow, explicit validation, and no speculative compatibility code.
 
-## Mandatory User Approval For Mutations
+## User Consensus And Approval
 
-Default behavior is read-only.
+Discuss the goal, important tradeoffs, and scope with the user until there is a shared understanding of the work. Before making changes, give a concise summary of the agreed scope when it is not already clear from the conversation.
 
-Agents may inspect, search, explain, diagnose, and propose changes without approval.
+Once that scope is agreed, a short affirmative reply such as `approve` authorizes the full agreed work, including its ordinary implementation, tests, and in-scope documentation or metadata updates. Do not require a named approval token, a second approval for individual steps, or repeated confirmation for routine actions within that scope.
 
-Agents must not edit files, run formatters that modify files, generate files, delete files, commit, stage, or otherwise mutate the workspace unless the user has explicitly approved the specific change.
-
-Before mutation, agents must provide a concise proposal and wait for approval.
-
-Approval must be explicit. Ambiguous phrases, bug reports, and desired outcomes are not approval.
+Approval applies only to the agreed scope. If new information materially changes the scope, risk, or user-visible outcome, pause and reach consensus again. Keep explicit confirmation for destructive actions or externally consequential actions that were not clearly included in the agreed scope.
 
 ## Canonical Locations
 - Global guidance: `${OPENCODE_GLOBAL_AGENTS_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md}`.
@@ -38,8 +34,7 @@ At task start, load global guidance first, then repo guidance. If they conflict,
 - Validate meaningful changes with targeted commands when feasible.
 
 ## Planning
-- For mutating multi-step work, create a concrete plan in `${VAULT_AGENTS_ROOT}` before implementation and wait for explicit approval.
-- Approval token format: `APPROVE: <PLAN_NAME>`; step-scoped approval may use `APPROVE: <PLAN_NAME>, Step: <N>`.
+- For mutating multi-step work, create a concrete plan in `${VAULT_AGENTS_ROOT}` before implementation. Once the user approves the agreed scope, that approval covers the plan's in-scope steps; do not ask for a separate token or step-by-step approval.
 - Plan files should start with `## Progress Summary`, include `## Activity Log`, and keep status truthful until verified.
 - Prefer descriptive plan filenames: `<YYYYMMDD-HHMMSS>_<project-name>_AGENTS_<PLAN_NAME>.md`.
 - Detailed planning mechanics should move to a dedicated planning skill; notification and feedback-queue mechanics live in the `notification` skill.

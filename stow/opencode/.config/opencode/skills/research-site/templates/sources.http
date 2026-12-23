@@ -1,0 +1,6 @@
+### Replace this example with one labeled request per cited source URL.
+### This is a companion source-check file, not the HTML site.
+
+### Example: official source title
+GET https://example.org/research/source
+Accept: text/html

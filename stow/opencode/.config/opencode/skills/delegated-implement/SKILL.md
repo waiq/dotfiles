@@ -30,23 +30,15 @@ Accept one of:
 
 If the spec or ticket set is ambiguous, ask one short clarifying question before delegating.
 
-## Approval Scope
+## Agreed Scope
 
-Before mutating files for a feature/spec with multiple tickets, always offer the user these approval scopes:
+Before mutating files for a feature/spec with multiple tickets, reach consensus with the user on the intended scope. A short affirmative reply (such as `approve`) authorizes the full agreed scope, including sequential implementation, testing, ticket updates, and the aggregate review described below. Do not require a named token or ask the user to approve each ticket separately.
 
-- Approve one ticket: implement the next unblocked frontier ticket with TDD, run its tests, review it, then stop and report status.
-- Approve all tickets for this spec: implement tickets sequentially with TDD and tests after each ticket, placing each verified ticket in `review`; once all tickets are in `review` or no further ticket can be implemented, run one aggregate review of the scope.
-
-Use explicit approval tokens that name both the plan and scope, for example:
-
-- `APPROVE: <PLAN_NAME>, Scope: one-ticket`
-- `APPROVE: <PLAN_NAME>, Scope: all-tickets`
-
-If the user approves without a scope, ask one short follow-up question instead of assuming. This approval scope does not permit parallel claims; claim only one ticket at a time unless the user separately approves parallel claims.
+If the user's intended scope is genuinely unclear, ask one short clarifying question before proceeding. Approval of the agreed scope does not permit parallel claims; claim only one ticket at a time unless the user separately approves parallel claims. If a material scope change emerges, pause and reach consensus again.
 
 ## Orchestration Loop
 
-For `one-ticket` approval, implement and test the next unblocked frontier ticket, then review it before stopping. For `all-tickets` approval, implement tickets sequentially until every connected ticket is in `review` or no further ticket can be implemented; then review the accumulated changes once:
+Implement tickets sequentially until every connected ticket in the agreed scope is in `review` or no further ticket can be implemented; then review the accumulated changes once:
 
 1. Read the spec, feature `activity.md`, and tickets under `issues/`.
 2. Select the next frontier ticket whose blockers are complete enough for its implementation to proceed. A blocker already implemented and in `review` counts as implementation-complete for this purpose; do not wait for the aggregate review to continue downstream tickets.
@@ -72,9 +64,9 @@ If review still has material findings after the second pass, continue fix-review
 
 ## Review Cadence
 
-For all-ticket scope, review is batched: one review subagent is required after all implementable tickets are in `review`, or when no further ticket can be implemented. Do not review per ticket based on risk; the batched review covers every ticket in scope together.
+For a multi-ticket agreed scope, review is batched: one review subagent is required after all implementable tickets are in `review`, or when no further ticket can be implemented. Do not review per ticket based on risk; the batched review covers every ticket in scope together.
 
-For one-ticket scope, review that ticket before stopping. If implementation is blocked before all tickets reach `review`, review the completed changes in the scope before ending, and clearly report tickets that remain blocked or unimplemented.
+If the user agreed to a one-ticket scope, review that ticket before stopping. If implementation is blocked before all in-scope tickets reach `review`, review the completed changes before ending, and clearly report tickets that remain blocked or unimplemented.
 
 Passing tests are required after each ticket, regardless of risk. If tests cannot run, document the blocker and keep the ticket out of `review` until the implementation is verified or explicitly stopped as blocked. TDD test-first progression is required unless the applicable `tdd` skill explicitly identifies a case where a test-first slice is not feasible; document any such exception and the substitute verification.
 
