@@ -18,10 +18,14 @@
       url = "git+ssh://git@github.com/waiq/frostline?ref=main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    cryptline = {
+      url = "git+ssh://git@github.com/waiq/cryptline?ref=main";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, home-manager, nix-flatpak, tuicr, herdr, frostline, ... }:
+    { nixpkgs, home-manager, nix-flatpak, tuicr, herdr, frostline, cryptline, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -29,7 +33,7 @@
       mkHome = modules: home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
         extraSpecialArgs = {
-          inherit system tuicr herdr frostline;
+          inherit system tuicr herdr frostline cryptline;
         };
         modules = [ nix-flatpak.homeManagerModules.nix-flatpak ] ++ modules;
       };

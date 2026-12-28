@@ -1,4 +1,4 @@
-{ pkgs, lib, system, tuicr, herdr, frostline, ... }:
+{ pkgs, lib, system, tuicr, herdr, frostline, cryptline, ... }:
 
 
 {
@@ -81,6 +81,7 @@
     tuicr.packages.${system}.default
     herdr.packages.${system}.default
     frostline.packages.${system}.default
+    cryptline.packages.${system}.default
   ];
 
   home.stateVersion = "25.05";

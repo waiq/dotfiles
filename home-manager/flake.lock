@@ -1,5 +1,27 @@
 {
   "nodes": {
+    "cryptline": {
+      "inputs": {
+        "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797870153,
+        "narHash": "sha256-LTtGltoGby8EdzK49w1mRbzTx+5IbC8It77zgSqCljA=",
+        "ref": "main",
+        "rev": "bdacddfe5cc1797c7e65f72c9f3a5703ec8ad124",
+        "revCount": 4,
+        "type": "git",
+        "url": "ssh://git@github.com/waiq/cryptline"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "ssh://git@github.com/waiq/cryptline"
+      }
+    },
     "fenix": {
       "inputs": {
         "nixpkgs": [
@@ -41,19 +63,37 @@
         "type": "github"
       }
     },
+    "flake-utils_2": {
+      "inputs": {
+        "systems": "systems_2"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
     "frostline": {
       "inputs": {
-        "flake-utils": "flake-utils",
+        "flake-utils": "flake-utils_2",
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797867335,
-        "narHash": "sha256-ZxV+v7ryKVMhxegJhYPCqHHXWzlgllemvZZma9hkmBg=",
+        "lastModified": 1798461979,
+        "narHash": "sha256-WRj/ZENw3zI1vaXjM7iyS71OiNcMioq84HQeKrLxy7M=",
         "ref": "main",
-        "rev": "0d160892b5f93d3855c0946f383b9c17808d84b8",
-        "revCount": 55,
+        "rev": "b38072552f887486b38389fd39f8e284a77e4c89",
+        "revCount": 56,
         "type": "git",
         "url": "ssh://git@github.com/waiq/frostline"
       },
@@ -176,6 +216,7 @@
     },
     "root": {
       "inputs": {
+        "cryptline": "cryptline",
         "frostline": "frostline",
         "herdr": "herdr",
         "home-manager": "home-manager",
@@ -252,6 +293,21 @@
         "type": "github"
       }
     },
+    "systems_3": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    },
     "tuicr": {
       "inputs": {
         "naersk": "naersk",
@@ -276,7 +332,7 @@
     },
     "utils": {
       "inputs": {
-        "systems": "systems_2"
+        "systems": "systems_3"
       },
       "locked": {
         "lastModified": 1731533236,
