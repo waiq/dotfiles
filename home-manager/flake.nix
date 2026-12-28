@@ -8,6 +8,7 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    nix-flatpak.url = "github:gmodena/nix-flatpak/?ref=v0.8.0";
     tuicr = {
       url = "github:agavra/tuicr";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -20,7 +21,7 @@
   };
 
   outputs =
-    { nixpkgs, home-manager, tuicr, herdr, frostline, ... }:
+    { nixpkgs, home-manager, nix-flatpak, tuicr, herdr, frostline, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -30,7 +31,7 @@
         extraSpecialArgs = {
           inherit system tuicr herdr frostline;
         };
-        modules = modules;
+        modules = [ nix-flatpak.homeManagerModules.nix-flatpak ] ++ modules;
       };
     in
     {

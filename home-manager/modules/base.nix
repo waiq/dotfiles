@@ -42,6 +42,7 @@
     terraform-local
     neovim
     neovim-remote
+    tree-sitter # required by nvim-treesitter (main branch) to build parsers
     lua51Packages.luarocks
     tmux
     htop
@@ -85,6 +86,14 @@
   home.stateVersion = "25.05";
 
   programs.home-manager.enable = true;
+
+  services.flatpak = {
+    enable = true;
+    packages = [
+      "com.bambulab.BambuStudio"
+      "org.freecad.FreeCAD"
+    ];
+  };
 
   services.gpg-agent = {
     enable = true;
