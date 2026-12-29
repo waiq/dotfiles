@@ -454,6 +454,23 @@ grep -q '1Password authorization failed' "$tmp/warm-auth.stderr" || fail_test "w
 run_mode bad-mode --bogus
 expect_eq "bad mode rc" "$(mode_rc bad-mode)" 2
 
+# On a terminal the default mode refuses: it prints the raw key for hooks only.
+script_bin=$(PATH=$caller_path command -v script || :)
+if [ -z "$script_bin" ]; then
+  printf 'skipped terminal refusal test: script(1) not installed\n'
+else
+  reset_state
+  rc=0
+  SHELL=/bin/sh "$script_bin" -q -e -c 'frostline-cryptline-key' /dev/null \
+    </dev/null >"$tmp/tty.out" 2>&1 || rc=$?
+  expect_eq "terminal refusal rc" "$rc" 2
+  grep -q 'prints the raw key for hooks only; use --status or --warm' "$tmp/tty.out" ||
+    fail_test "terminal refusal message missing"
+  if grep -q -F -- "$TEST_KEY" "$tmp/tty.out"; then fail_test "terminal refusal printed the key"; fi
+  expect_eq "terminal refusal key reads" "$(key_reads)" 0
+  rm -f "$tmp/tty.out"
+fi
+
 # Run by hand, the helper loads the refs from the local env file.
 reset_state
 mkdir -p "$tmp/config/frostline"

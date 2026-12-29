@@ -36,6 +36,10 @@ case "${1-}" in
         ;;
 esac
 
+if [ "$mode" = key ] && [ -t 1 ]; then
+    say "prints the raw key for hooks only; use --status or --warm"
+    exit 2
+fi
 # Only the modes that cache a key need a TTL.
 case $mode in
     key | warm)
