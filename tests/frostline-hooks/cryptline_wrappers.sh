@@ -276,6 +276,19 @@ for bad_ttl in 0 -5 abc 1.5 '8h' ' 60'; do
   expect_eq "TTL '$bad_ttl' keys" "$(key_count)" 0
 done
 
+# --status and --purge don't need a TTL, so a bad one doesn't block them.
+reset_state
+frostline-cryptline-key </dev/null >/dev/null
+: >"$tmp/proc-keys-ttl"
+FROSTLINE_CRYPTLINE_PROC_KEYS="$tmp/proc-keys-ttl" FROSTLINE_CRYPTLINE_KEY_TTL=abc \
+  frostline-cryptline-key --status </dev/null >/dev/null 2>&1 || fail_test "--status refused a bad TTL"
+FROSTLINE_CRYPTLINE_KEY_TTL=abc frostline-cryptline-key --purge </dev/null >/dev/null 2>&1 ||
+  fail_test "--purge refused a bad TTL"
+expect_eq "purge with bad TTL keys" "$(key_count)" 0
+FROSTLINE_CRYPTLINE_KEY_TTL=abc frostline-cryptline-key --warm </dev/null >/dev/null 2>&1 &&
+  fail_test "--warm accepted a bad TTL"
+expect_eq "warm with bad TTL key reads" "$(key_reads)" 1
+
 # --- expiry and a pipe failure after search are a miss, once -----------------
 reset_state
 FROSTLINE_CRYPTLINE_KEY_TTL=60 FAKE_NOW=1000 frostline-cryptline-key </dev/null >/dev/null

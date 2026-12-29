@@ -36,8 +36,13 @@ case "${1-}" in
         ;;
 esac
 
-case $ttl in
-    '' | 0* | *[!0-9]*) die "FROSTLINE_CRYPTLINE_KEY_TTL must be a positive integer number of seconds" ;;
+# Only the modes that cache a key need a TTL.
+case $mode in
+    key | warm)
+        case $ttl in
+            '' | 0* | *[!0-9]*) die "FROSTLINE_CRYPTLINE_KEY_TTL must be a positive integer number of seconds" ;;
+        esac
+        ;;
 esac
 # Hooks get the refs from dispatch; by hand, read them from the local file.
 if [ -z "${OP_KEY_REF-}" ] && [ -r "$env_file" ]; then
