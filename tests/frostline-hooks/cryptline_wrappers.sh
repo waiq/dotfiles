@@ -620,6 +620,24 @@ expect_eq "dispatch get-after" "$via_dispatch" cached
 via_dispatch=$(printf 'candidate\n' | dispatch put-before)
 expect_eq "dispatch put-before" "$via_dispatch" 'cryptline:candidate'
 
+# A TTL set in the env file applies to hooks and to the helper run by hand.
+reset_state
+mkdir -p "$tmp/ttl-config/frostline"
+cat >"$tmp/ttl-config/frostline/cryptline.env" <<ENV
+OP_URI_REF='$OP_URI_REF'
+OP_KEY_REF='$OP_KEY_REF'
+FROSTLINE_CRYPTLINE_KEY_TTL=90
+ENV
+out=$(printf 'cryptline:ttl\n' | env -u OP_KEY_REF -u OP_URI_REF XDG_CONFIG_HOME="$tmp/ttl-config" \
+  frostline-cryptline-dispatch get-after)
+expect_eq "env-file TTL via dispatch output" "$out" ttl
+id=$(cached_key_id) || fail_test "env-file TTL via dispatch cached nothing"
+expect_eq "env-file TTL via dispatch" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" 1090
+reset_state
+env -u OP_KEY_REF XDG_CONFIG_HOME="$tmp/ttl-config" frostline-cryptline-key --warm </dev/null >/dev/null
+id=$(cached_key_id) || fail_test "env-file TTL by hand cached nothing"
+expect_eq "env-file TTL by hand" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" 1090
+
 assert_dispatch_refused() {
   label=$1
   config=$2
