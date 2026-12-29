@@ -4,6 +4,7 @@
 # real kernel keyring.
 set -eu
 
+caller_path=$PATH
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 wrappers="$repo/stow/frostline-hooks/.local/libexec"
 tmp=$(mktemp -d)
@@ -16,6 +17,8 @@ export CALLS="$tmp/calls"
 export KEYCTL_STATE="$tmp/keyring"
 export OP_KEY_REF='op://example/vault/cryptline-key'
 export OP_URI_REF='op://example/vault/mongodb-uri'
+# The op stub recognises these fixed refs, whatever the scripts export.
+export TEST_KEY_REF="$OP_KEY_REF" TEST_URI_REF="$OP_URI_REF"
 # Valid Cryptline key shape: 44 characters of standard Base64, 32 bytes.
 export TEST_KEY='ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM='
 # Same shape, different bytes: a key that was rotated in 1Password.
@@ -27,7 +30,7 @@ user_ring=1
 # --- sandboxed PATH: stubs plus the few system tools the scripts need -------
 mkdir -p "$tmp/bin" "$tmp/keyctl-bin" "$tmp/sys"
 for tool in sh env cat grep sed wc head tail tr cut dirname basename mktemp \
-    rm mkdir touch chmod sha256sum base64 find sort dd; do
+    rm mkdir touch chmod sha256sum base64 find sort dd date; do
     path=$(command -v "$tool") || { echo "missing test dependency: $tool" >&2; exit 1; }
     ln -s "$path" "$tmp/sys/$tool"
 done
@@ -39,10 +42,10 @@ if [ "${FAIL_PROVIDER-}" = yes ]; then
   echo "provider leaked $PROVIDER_SECRET" >&2
   exit 41
 fi
-if [ "$*" = "read $OP_KEY_REF" ]; then
+if [ "$*" = "read $TEST_KEY_REF" ]; then
   case "${OP_KEY_FAIL-}" in
     not-found)
-      echo "[ERROR] 2026/12/29 12:00:00 could not read secret '$OP_KEY_REF': \"cryptline-key\" isn't an item in the \"vault\" vault ($KEY_SECRET)" >&2
+      echo "[ERROR] 2026/12/29 12:00:00 could not read secret '$TEST_KEY_REF': \"cryptline-key\" isn't an item in the \"vault\" vault ($KEY_SECRET)" >&2
       exit 1 ;;
     auth)
       echo "[ERROR] 2026/12/29 12:00:00 authorization prompt dismissed, please try again ($KEY_SECRET)" >&2
@@ -55,7 +58,7 @@ if [ "$*" = "read $OP_KEY_REF" ]; then
   exit 0
 fi
 case "$*" in
-  "read $OP_URI_REF") printf 'mongodb://placeholder\n' ;;
+  "read $TEST_URI_REF") printf 'mongodb://placeholder\n' ;;
   *) exit 41 ;;
 esac
 STUB
@@ -337,6 +340,98 @@ reset_state
 out=$(printf 'cryptline:degraded\n' | PATH="$path_without_keyctl" frostline-cryptline-get-after 2>/dev/null)
 expect_eq "degraded get-after" "$out" degraded
 
+# --- operator modes: --warm, --status, --purge never print the key ----------
+# /proc/keys lists the cached key with the kernel's coarse remaining time.
+fake_proc_keys() {  # remaining-time column for the cached key
+  id=$(cached_key_id) || fail_test "fake_proc_keys: nothing cached"
+  printf '%08x I--Q---     1 %-5s 3f0b0000  1000  1000 user      %s: 44\n' \
+    "$id" "$1" "$(cat "$KEYCTL_STATE/keys/$id/desc")" >"$tmp/proc-keys"
+}
+export FROSTLINE_CRYPTLINE_PROC_KEYS="$tmp/proc-keys"
+run_mode() {  # label mode... ; captures stdout/stderr/status, checks for leaks
+  label=$1
+  shift
+  rc=0
+  frostline-cryptline-key "$@" </dev/null >"$tmp/$label.stdout" 2>"$tmp/$label.stderr" || rc=$?
+  case "$(cat "$tmp/$label.stdout" "$tmp/$label.stderr")" in
+    *"$TEST_KEY"*|*"$ROTATED_KEY"*|*'op://'*|*"$KEY_SECRET"*) fail_test "$label printed secret material" ;;
+  esac
+  echo "$rc" >"$tmp/$label.rc"
+}
+mode_rc() { cat "$tmp/$1.rc"; }
+mode_out() { cat "$tmp/$1.stdout"; }
+
+reset_state
+: >"$tmp/proc-keys"
+run_mode status-cold --status
+expect_eq "status cold rc" "$(mode_rc status-cold)" 1
+expect_eq "status cold" "$(mode_out status-cold)" "not cached"
+run_mode warm --warm
+expect_eq "warm rc" "$(mode_rc warm)" 0
+expect_eq "warm key reads" "$(key_reads)" 1
+grep -q 'cached for 28800s' "$tmp/warm.stdout" || fail_test "warm confirmation lacks expiry"
+expect_eq "warm lines" "$(wc -l <"$tmp/warm.stdout" | tr -d ' ')" 1
+id=$(cached_key_id) || fail_test "warm cached nothing"
+expect_eq "warm perm" "$(cat "$KEYCTL_STATE/keys/$id/perm")" 0x3f0b0000
+fake_proc_keys 7h
+run_mode status-warm --status
+expect_eq "status warm rc" "$(mode_rc status-warm)" 0
+expect_eq "status warm" "$(mode_out status-warm)" "cached, expires in 7h"
+fake_proc_keys 42s
+run_mode status-soon --status
+expect_eq "status soon" "$(mode_out status-soon)" "cached, expires in 42s"
+expect_eq "status key reads" "$(key_reads)" 1
+# --warm refetches and restarts the TTL even when a key is cached.
+FAKE_NOW=2000 run_mode warm-again --warm
+expect_eq "warm again key reads" "$(key_reads)" 2
+id=$(cached_key_id) || fail_test "warm again cached nothing"
+expect_eq "warm again expiry" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" $((2000 + 28800))
+run_mode purge --purge
+expect_eq "purge rc" "$(mode_rc purge)" 0
+expect_eq "purge keys" "$(key_count)" 0
+run_mode purge-again --purge
+expect_eq "purge again rc" "$(mode_rc purge-again)" 0
+run_mode status-purged --status
+expect_eq "status purged rc" "$(mode_rc status-purged)" 1
+expect_eq "status purged" "$(mode_out status-purged)" "not cached"
+
+# Degraded mode is visible in --status, with its cause.
+reset_state
+PATH="$path_without_keyctl" run_mode status-no-keyctl --status
+expect_eq "status no keyctl rc" "$(mode_rc status-no-keyctl)" 2
+expect_eq "status no keyctl" "$(mode_out status-no-keyctl)" "keyring unavailable (uncached): keyctl not found"
+KEYCTL_FAIL=ring run_mode status-unreachable --status
+expect_eq "status unreachable rc" "$(mode_rc status-unreachable)" 2
+grep -q '^keyring unavailable (uncached): cannot reach keyring @u$' "$tmp/status-unreachable.stdout" ||
+  fail_test "unreachable status lacks cause"
+PATH="$path_without_keyctl" run_mode purge-no-keyctl --purge
+expect_eq "purge without keyctl rc" "$(mode_rc purge-no-keyctl)" 0
+# --warm fails when it cannot cache, and on op failure.
+KEYCTL_FAIL=setperm run_mode warm-store-fails --warm
+[ "$(mode_rc warm-store-fails)" -ne 0 ] || fail_test "warm succeeded without caching"
+grep -q 'keyring unavailable' "$tmp/warm-store-fails.stderr" || fail_test "warm store failure unclear"
+expect_eq "warm store failure keys" "$(key_count)" 0
+reset_state
+OP_KEY_FAIL=auth run_mode warm-auth --warm
+[ "$(mode_rc warm-auth)" -ne 0 ] || fail_test "warm succeeded on op failure"
+grep -q '1Password authorization failed' "$tmp/warm-auth.stderr" || fail_test "warm auth failure unclear"
+run_mode bad-mode --bogus
+expect_eq "bad mode rc" "$(mode_rc bad-mode)" 2
+
+# Run by hand, the helper loads the refs from the local env file.
+reset_state
+mkdir -p "$tmp/config/frostline"
+cat >"$tmp/config/frostline/cryptline.env" <<ENV
+OP_URI_REF='$OP_URI_REF'
+OP_KEY_REF='$OP_KEY_REF'
+ENV
+env -u OP_KEY_REF XDG_CONFIG_HOME="$tmp/config" frostline-cryptline-key --warm </dev/null >/dev/null
+expect_eq "env-file warm key reads" "$(key_reads)" 1
+reset_state
+env -u OP_KEY_REF XDG_CONFIG_HOME="$tmp/no-config" frostline-cryptline-key --status </dev/null \
+  >/dev/null 2>"$tmp/no-ref.stderr" && fail_test "status without refs succeeded"
+grep -q 'OP_KEY_REF' "$tmp/no-ref.stderr" || fail_test "missing-ref error unclear"
+
 # --- legacy wrapper behaviour -------------------------------------------------
 reset_state
 before=$(printf 'mongodb://caller\n' | frostline-cryptline-get-before)
@@ -446,11 +541,6 @@ done
 reset_state
 
 # --- dispatch reads the refs from the local env file, not from the caller ----
-mkdir -p "$tmp/config/frostline"
-cat >"$tmp/config/frostline/cryptline.env" <<ENV
-OP_URI_REF='$OP_URI_REF'
-OP_KEY_REF='$OP_KEY_REF'
-ENV
 dispatch() {
   env -u OP_KEY_REF -u OP_URI_REF XDG_CONFIG_HOME="$tmp/config" frostline-cryptline-dispatch "$@"
 }
@@ -496,5 +586,50 @@ for secret in "$TEST_KEY" 'mongodb://placeholder' 'mongodb://caller' 'secret-pla
   leaked=$(grep -r -l -F --exclude-dir=keyring --exclude-dir=bin --exclude=all-calls -- "$secret" "$tmp" || :)
   [ -z "$leaked" ] || fail_test "secret material written to: $leaked"
 done
+
+# --- optional: real kernel keyring (runs only when keyctl is installed) -------
+real_keyctl=$(PATH=$caller_path command -v keyctl || :)
+if [ -z "$real_keyctl" ]; then
+  printf 'skipped real-keyring test: keyctl not installed\n'
+else
+  reset_state
+  unset FROSTLINE_CRYPTLINE_PROC_KEYS
+  # Runs inside a fresh anonymous session; @s stands in for @u, so give it
+  # the user permissions the kernel gives @u.
+  cat >"$tmp/real-keyring.sh" <<'REAL'
+set -eu
+fail_test() { echo "FAIL (real keyring): $*" >&2; exit 1; }
+keyctl setperm @s 0x3f3f0000
+export FROSTLINE_CRYPTLINE_KEYRING=@s
+helper=frostline-cryptline-key
+frostline-cryptline-key --status >/dev/null 2>&1 && fail_test "cached before fill"
+[ "$($helper </dev/null)" = "$TEST_KEY" ] || fail_test "cold read returned the wrong key"
+[ "$($helper </dev/null)" = "$TEST_KEY" ] || fail_test "warm read returned the wrong key"
+[ "$(grep -c -x -F "op:read $TEST_KEY_REF" "$CALLS")" = 1 ] || fail_test "warm read called op"
+status=$($helper --status) || fail_test "status after fill: $status"
+case $status in "cached, expires in "*) ;; *) fail_test "status after fill: $status" ;; esac
+id=$(keyctl search @s user "frostline:cryptline:$(printf '%s' "$OP_KEY_REF" | sha256sum | cut -c1-16)")
+line=$(grep "^$(printf '%08x' "$id") " /proc/keys) || fail_test "key not in /proc/keys"
+set -- $line
+[ "$5" = 3f0b0000 ] || fail_test "perm is $5"
+[ "$4" != perm ] || fail_test "key has no timeout"
+ring=$(keyctl describe @s | cut -d: -f1 | tr -d ' ')
+# Not possessed from another session: readable, but its TTL is protected.
+keyctl session - sh -c '
+  [ "$(keyctl pipe "$1")" = "$TEST_KEY" ] || exit 11
+  keyctl timeout "$1" 0 2>/dev/null && exit 12
+  exit 0' check "$id" >/dev/null || fail_test "non-possessor access is wrong (rc=$?)"
+$helper --purge >/dev/null
+$helper --purge >/dev/null
+$helper --status >/dev/null 2>&1 && fail_test "cached after purge"
+keyctl search "$ring" user "frostline:cryptline:$(printf '%s' "$OP_KEY_REF" | sha256sum | cut -c1-16)" \
+  >/dev/null 2>&1 && fail_test "key still linked after purge"
+exit 0
+REAL
+  PATH="$tmp/bin:$wrappers:$(dirname -- "$real_keyctl"):$tmp/sys" \
+    "$real_keyctl" session - sh "$tmp/real-keyring.sh" >/dev/null ||
+    fail_test "real-keyring round trip failed"
+  printf 'real-keyring round trip passed (%s)\n' "$real_keyctl"
+fi
 
 printf 'frostline-hooks wrapper tests passed\n'
