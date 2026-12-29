@@ -93,6 +93,8 @@ classify_op_stderr() {
 # Sets $key from 1Password or exits with a redacted, classified message.
 # op's stdout goes to the substitution via fd 3, its stderr to the classifier.
 read_key_from_op() {
+    command -v op >/dev/null 2>&1 ||
+        die "1Password CLI (op) not found; install the 1Password CLI, then run \`$me --warm\`"
     out=$( {
         {
             op read "$OP_KEY_REF" 2>&1 >&3 3>&- && rc=0 || rc=$?

@@ -210,7 +210,15 @@ chmod +x "$tmp/bin/op" "$tmp/bin/cryptline" "$tmp/keyctl-bin/keyctl"
 
 path_with_keyctl="$tmp/bin:$tmp/keyctl-bin:$wrappers:$tmp/sys"
 path_without_keyctl="$tmp/bin:$wrappers:$tmp/sys"
+# No op at all: only keyctl, the scripts and system tools (no cryptline either).
+path_without_op="$tmp/keyctl-bin:$wrappers:$tmp/sys"
 export PATH="$path_with_keyctl"
+# Never let the real 1Password CLI run from this test.
+[ "$(command -v op)" = "$tmp/bin/op" ] || { echo "sandbox resolves the wrong op" >&2; exit 1; }
+if PATH=$path_without_op command -v op >/dev/null 2>&1; then
+  echo "sandbox without op still finds an op" >&2
+  exit 1
+fi
 
 # --- helpers -----------------------------------------------------------------
 reset_state() {
@@ -300,6 +308,12 @@ OP_KEY_FAIL=not-found assert_key_failure op-not-found 'not found in 1Password'
 OP_KEY_FAIL=auth assert_key_failure op-auth '1Password authorization failed'
 OP_KEY_FAIL=other assert_key_failure op-other '1Password read failed'
 grep -q -- '--warm' "$tmp/op-auth.stderr" || fail_test "auth failure does not point to --warm"
+
+# Missing op CLI is its own failure, not "reference not found".
+reset_state
+PATH="$path_without_op" assert_key_failure no-op '1Password CLI (op) not found'
+grep -q 'install' "$tmp/no-op.stderr" || fail_test "no-op error does not name the next step"
+if grep -q 'not found in 1Password' "$tmp/no-op.stderr"; then fail_test "missing op reported as missing reference"; fi
 
 # --- a key of the wrong shape is never cached --------------------------------
 for bad_key in 'ZmFrZS1rZXk=' 'ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM' \
