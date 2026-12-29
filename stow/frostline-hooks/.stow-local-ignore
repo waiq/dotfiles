@@ -1,0 +1,4 @@
+# Package files that must not be linked into $HOME.
+\.stow-local-ignore
+^/README.*
+^/hooks\.yaml\.example

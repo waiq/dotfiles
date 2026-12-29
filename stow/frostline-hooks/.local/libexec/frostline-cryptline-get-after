@@ -1,0 +1,26 @@
+#!/bin/sh
+# Frostline get.after hook: decrypt the cached Cryptline token on stdin.
+# A cached key that no longer decrypts is purged and refetched exactly once.
+set -eu
+helper="$(dirname -- "$0")/frostline-cryptline-key"
+
+# Hold the input in memory so a retry replays identical bytes; the trailing
+# x keeps command substitution from dropping trailing newlines.
+input=$(cat; printf x)
+input=${input%x}
+
+decrypt() {
+    key=$("$helper" </dev/null) || exit 1
+    plaintext=$(printf '%s' "$input" | CRYPTLINE_KEY="$key" cryptline decrypt 2>/dev/null && printf x) ||
+        return 1
+    printf '%s' "${plaintext%x}"
+}
+
+if decrypt; then
+    exit 0
+fi
+"$helper" --purge </dev/null >/dev/null 2>&1 || :
+decrypt || {
+    echo "frostline-cryptline-get-after: Cryptline decryption failed (also with a freshly fetched key)" >&2
+    exit 1
+}

@@ -1,0 +1,42 @@
+# Frostline hooks for the encrypted hook cache (frostline-hooks package).
+# Copy to ~/.frostline.store/hooks.yaml. This file is not stowed; the live
+# copy stays local. No 1Password reference belongs here: dispatch reads them
+# from ~/.config/frostline/cryptline.env.
+#
+# Approval window: every hook below may call `op`, which can open the
+# 1Password authorization window. Frostline kills a hook's process group when
+# timeout_ms expires and treats an omitted value as 30000 ms, so each hook
+# sets an explicit 120000 ms (2 minutes) to approve. Switch to 0 (no timeout)
+# once Frostline supports it (agents/frostline/issues/hook-timeout-zero).
+rules:
+  - keys:
+      - exact: "svc-discovery-api/prod/mongodb-uri"
+    on:
+      get:
+        miss:
+          command:
+            executable: "/home/waiq/.local/libexec/frostline-cryptline-dispatch"
+            args: ["get-miss"]
+            timeout_ms: 120000 # approval window: reads the URI with op
+        before:
+          command:
+            executable: "/home/waiq/.local/libexec/frostline-cryptline-dispatch"
+            args: ["get-before"]
+            timeout_ms: 120000 # approval window: may read the Cryptline key with op
+        after:
+          command:
+            executable: "/home/waiq/.local/libexec/frostline-cryptline-dispatch"
+            args: ["get-after"]
+            timeout_ms: 120000 # approval window: may read the Cryptline key with op
+      put:
+        before:
+          command:
+            executable: "/home/waiq/.local/libexec/frostline-cryptline-dispatch"
+            args: ["put-before"]
+            timeout_ms: 120000 # approval window: may read the Cryptline key with op
+      refresh:
+        fetch:
+          command:
+            executable: "/home/waiq/.local/libexec/frostline-cryptline-dispatch"
+            args: ["get-miss"]
+            timeout_ms: 120000 # approval window: reads the URI with op

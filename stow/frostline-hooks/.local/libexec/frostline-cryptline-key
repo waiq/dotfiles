@@ -1,0 +1,234 @@
+#!/bin/sh
+# frostline-cryptline-key: the Cryptline key, cached in the kernel keyring.
+#
+#   frostline-cryptline-key            print the key (for the hook wrappers)
+#   frostline-cryptline-key --warm     fetch from 1Password now and cache it
+#   frostline-cryptline-key --status   cached or not, and for how long
+#   frostline-cryptline-key --purge    drop the cached key
+#
+# Hit:  keyctl search <ring> user <desc> -> keyctl pipe.
+# Miss: op read "$OP_KEY_REF" -> validate -> stage in an anonymous session
+#       keyring (padd, timeout, setperm) -> link into <ring> only when complete.
+# The key never appears in argv and is never written to disk.
+#
+# FROSTLINE_CRYPTLINE_KEY_TTL   cache lifetime in seconds (default 28800)
+# FROSTLINE_CRYPTLINE_KEYRING   test only: keyring to cache in (default @u)
+# FROSTLINE_CRYPTLINE_PROC_KEYS test only: /proc/keys replacement
+set -eu
+
+me=frostline-cryptline-key
+ring=${FROSTLINE_CRYPTLINE_KEYRING:-@u}
+proc_keys=${FROSTLINE_CRYPTLINE_PROC_KEYS:-/proc/keys}
+perm_mask=0x3f0b0000
+env_file="${XDG_CONFIG_HOME:-$HOME/.config}/frostline/cryptline.env"
+say() { printf '%s: %s\n' "$me" "$*" >&2; }
+die() { say "$*"; exit 1; }
+
+case "${1-}" in
+    '') mode=key ;;
+    --warm) mode=warm ;;
+    --status) mode=status ;;
+    --purge) mode=purge ;;
+    *)
+        say "usage: $me [--warm|--status|--purge]"
+        exit 2
+        ;;
+esac
+
+if [ "$mode" = key ] && [ -t 1 ]; then
+    say "prints the raw key for hooks only; use --status or --warm"
+    exit 2
+fi
+# Hooks get the refs from dispatch; by hand, read them from the local file.
+if [ -z "${OP_KEY_REF-}" ] && [ -r "$env_file" ]; then
+    # shellcheck source=/dev/null
+    . "$env_file"
+fi
+ttl=${FROSTLINE_CRYPTLINE_KEY_TTL:-28800}
+# Only the modes that cache a key need a TTL.
+case $mode in
+    key | warm)
+        case $ttl in
+            '' | 0* | *[!0-9]*) die "FROSTLINE_CRYPTLINE_KEY_TTL must be a positive integer number of seconds" ;;
+        esac
+        ;;
+esac
+[ -n "${OP_KEY_REF-}" ] || die "OP_KEY_REF is not set (expected in $env_file)"
+desc="frostline:cryptline:$(printf '%s' "$OP_KEY_REF" | sha256sum | cut -c1-16)"
+
+# Print the cached key; fail when it is absent, expired or unreadable.
+cached_key() {
+    id=$(keyctl search "$ring" user "$desc" 2>/dev/null) || return 1
+    keyctl pipe "$id" 2>/dev/null
+}
+
+# Store $1 so that it only becomes visible in $ring with perm and TTL set.
+store_key() {
+    ring_id=$(keyctl describe "$ring" 2>/dev/null) || return 1
+    ring_id=${ring_id%%:*}
+    ring_id=$(printf '%s' "$ring_id" | tr -d ' ')
+    # shellcheck disable=SC2016 # expanded by the staging shell
+    stage='id=$(keyctl padd user "$1" @s) && keyctl timeout "$id" "$2" && keyctl setperm "$id" "$3" && keyctl link "$id" "$4"'
+    printf '%s' "$1" |
+        keyctl session - sh -c "$stage" frostline-cryptline-stage "$desc" "$ttl" "$perm_mask" "$ring_id" \
+            >/dev/null 2>&1 || return 1
+    # Fail closed unless this context can find and read back what it stored.
+    id=$(keyctl search "$ring" user "$desc" 2>/dev/null) || return 1
+    if [ "$(keyctl pipe "$id" 2>/dev/null)" != "$1" ]; then
+        keyctl unlink "$id" "$ring" >/dev/null 2>&1 || :
+        return 1
+    fi
+}
+
+nl='
+'
+
+# Reads op's stderr plus a trailing status marker; prints "<status> <class>".
+# Only the class leaves this function, never op's own words.
+classify_op_stderr() {
+    status=1 class=other
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            *frostline-op-status:*) status=${line##*frostline-op-status:} ;;
+            *"isn't an item"* | *"isn't a vault"* | *"isn't a field"* | *"no item found"* | \
+                *"could not find"* | *"not found"*) class=not-found ;;
+            *uthoriz* | *"not signed in"* | *"sign in"* | *"signed out"* | *"session expired"* | *locked*)
+                [ "$class" = not-found ] || class=auth ;;
+        esac
+    done
+    printf '\n%s %s\n' "$status" "$class"
+}
+
+# Sets $key from 1Password or exits with a redacted, classified message.
+# op's stdout goes to the substitution via fd 3, its stderr to the classifier.
+read_key_from_op() {
+    command -v op >/dev/null 2>&1 ||
+        die "1Password CLI (op) not found; install the 1Password CLI, then run \`$me --warm\`"
+    out=$( {
+        {
+            op read "$OP_KEY_REF" 2>&1 >&3 3>&- && rc=0 || rc=$?
+            printf 'frostline-op-status:%s\n' "$rc"
+        } | classify_op_stderr
+    } 3>&1)
+    verdict=${out##*"$nl"}
+    key=${out%"$nl"*}
+    while :; do
+        case $key in
+            *"$nl") key=${key%"$nl"} ;;
+            *) break ;;
+        esac
+    done
+    case $verdict in
+        "0 "*) ;;
+        *" not-found") die "key reference not found in 1Password (check OP_KEY_REF in $env_file)" ;;
+        *" auth") die "1Password authorization failed; unlock 1Password and run \`$me --warm\`" ;;
+        *) die "1Password read failed; run \`$me --warm\` to retry interactively" ;;
+    esac
+    valid_key "$key" || die "1Password returned a value that is not a valid Cryptline key (want 44 characters of Base64, 32 bytes)"
+}
+
+# A Cryptline key is 32 bytes encoded as 44 characters of standard Base64.
+valid_key() {
+    [ "${#1}" -eq 44 ] || return 1
+    case $1 in
+        *[!A-Za-z0-9+/=]*) return 1 ;;
+        *=) ;;
+        *) return 1 ;;
+    esac
+    case ${1%=} in *=*) return 1 ;; esac
+    bytes=$(printf '%s' "$1" | base64 -d 2>/dev/null | wc -c) || return 1
+    [ "$((bytes))" -eq 32 ]
+}
+
+# Unlink every live entry for this reference. Succeeds when nothing is cached;
+# exits 2 when the keyring can't be used, since nothing could be checked.
+purge() {
+    problem=$(cache_problem)
+    if [ -n "$problem" ]; then
+        echo "keyring unavailable here ($problem); nothing purged"
+        exit 2
+    fi
+    while id=$(keyctl search "$ring" user "$desc" 2>/dev/null); do
+        keyctl unlink "$id" "$ring" >/dev/null 2>&1 || die "cannot unlink the cached key from keyring $ring"
+    done
+}
+
+# Why the cache cannot be used here, or nothing when it can.
+cache_problem() {
+    if ! command -v keyctl >/dev/null 2>&1; then
+        echo "keyctl not found"
+    elif ! keyctl describe "$ring" >/dev/null 2>&1; then
+        echo "cannot reach keyring $ring"
+    fi
+}
+
+# "<cause>; <next step>" for a cache_problem cause.
+with_next_step() {
+    case $1 in
+        "keyctl not found") echo "$1; install keyutils (home-manager base.nix) and re-apply Home Manager" ;;
+        "cannot reach keyring"*) echo "$1; run from a normal terminal (see README \"Where it works\")" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# Remaining lifetime of key $1 as the kernel reports it (e.g. 7h, 42s).
+remaining() {
+    hex=$(printf '%08x' "$1")
+    while read -r kid _flags _usage timeout _rest; do
+        [ "$kid" = "$hex" ] && { echo "$timeout"; return 0; }
+    done <"$proc_keys"
+    return 1
+}
+
+show_status() {
+    problem=$(cache_problem)
+    if [ -n "$problem" ]; then
+        echo "keyring unavailable (uncached): $(with_next_step "$problem")"
+        exit 2
+    fi
+    if ! id=$(keyctl search "$ring" user "$desc" 2>/dev/null) || ! keyctl pipe "$id" >/dev/null 2>&1; then
+        echo "not cached; run $me --warm"
+        exit 1
+    fi
+    left=$(remaining "$id" 2>/dev/null) || left=
+    case $left in
+        '') echo "cached, expiry unknown" ;;
+        perm) echo "cached, but without expiry (unexpected; run $me --purge)" ;;
+        *) echo "cached, expires in $left" ;;
+    esac
+}
+
+warm() {
+    problem=$(cache_problem)
+    [ -z "$problem" ] || die "keyring unavailable (uncached): $(with_next_step "$problem")"
+    read_key_from_op
+    store_key "$key" || die "keyring unavailable (uncached): cannot store the key in keyring $ring"
+    until=$(date -d "@$(($(date +%s) + ttl))" '+%Y-%m-%d %H:%M' 2>/dev/null) || until=
+    echo "cached for ${ttl}s${until:+ (until $until)}"
+}
+
+print_key() {
+    problem=$(cache_problem)
+    if [ -z "$problem" ] && key=$(cached_key) && valid_key "$key"; then
+        printf '%s' "$key"
+        return 0
+    fi
+    read_key_from_op
+    if [ -z "$problem" ] && ! store_key "$key"; then
+        problem="cannot store the key in keyring $ring"
+    fi
+    if [ -n "$problem" ]; then
+        say "warning: key cache unavailable ($problem); reading the key from 1Password on every call; check with $me --status"
+    fi
+    printf '%s' "$key"
+}
+
+case $mode in
+    key) print_key ;;
+    warm) warm ;;
+    status) show_status ;;
+    purge)
+        purge
+        echo "no cached key"
+        ;;
+esac

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Frostline get.before hook: pass Cryptline tokens through, encrypt anything
+# else. The candidate stays in memory; it is never written to disk.
+set -eu
+input=$(cat; printf x)
+input=${input%x}
+case $input in
+    cryptline:*)
+        printf '%s' "$input"
+        exit 0
+        ;;
+esac
+key=$("$(dirname -- "$0")/frostline-cryptline-key" </dev/null) || exit 1
+printf '%s' "$input" | CRYPTLINE_KEY="$key" cryptline encrypt 2>/dev/null || {
+    echo "frostline-cryptline-get-before: Cryptline encryption failed" >&2
+    exit 1
+}
