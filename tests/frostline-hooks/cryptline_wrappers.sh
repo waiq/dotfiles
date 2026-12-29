@@ -30,7 +30,7 @@ user_ring=1
 # --- sandboxed PATH: stubs plus the few system tools the scripts need -------
 mkdir -p "$tmp/bin" "$tmp/keyctl-bin" "$tmp/sys"
 for tool in sh env cat grep sed wc head tail tr cut dirname basename mktemp \
-    rm mkdir touch chmod sha256sum base64 find sort dd date; do
+    rm mkdir touch chmod sha256sum base64 find sort dd date ln; do
     path=$(command -v "$tool") || { echo "missing test dependency: $tool" >&2; exit 1; }
     ln -s "$path" "$tmp/sys/$tool"
 done
@@ -636,11 +636,11 @@ assert_dispatch_refused() {
 }
 reset_state
 assert_dispatch_refused missing-env "$tmp/no-config" get-miss
-grep -q 'cryptline.env' "$tmp/missing-env.stderr"
+grep -q 'cryptline.env' "$tmp/missing-env.stderr" || fail_test "missing-env error does not name cryptline.env"
 mkdir -p "$tmp/partial/frostline"
 printf "OP_URI_REF='%s'\n" "$OP_URI_REF" >"$tmp/partial/frostline/cryptline.env"
 assert_dispatch_refused incomplete-env "$tmp/partial" get-after
-grep -q 'OP_KEY_REF' "$tmp/incomplete-env.stderr"
+grep -q 'OP_KEY_REF' "$tmp/incomplete-env.stderr" || fail_test "incomplete-env error does not name OP_KEY_REF"
 assert_dispatch_refused unknown-mode "$tmp/config" not-a-mode
 expect_eq "refused dispatch calls" "$(wc -l <"$CALLS" | tr -d ' ')" 0
 
@@ -648,7 +648,7 @@ expect_eq "refused dispatch calls" "$(wc -l <"$CALLS" | tr -d ' ')" 0
 reset_state
 grep -q '^keyctl:' "$tmp/all-calls" || fail_test "leak check saw no keyctl calls"
 if grep -q '^keyctl:add ' "$tmp/all-calls"; then fail_test "keyctl add was invoked"; fi
-for secret in "$TEST_KEY" 'mongodb://placeholder' 'mongodb://caller' 'secret-plaintext-marker'; do
+for secret in "$TEST_KEY" "$ROTATED_KEY" 'mongodb://placeholder' 'mongodb://caller' 'secret-plaintext-marker'; do
   if grep -q -F -- "$secret" "$tmp/all-calls"; then fail_test "argv log contains secret material"; fi
   leaked=$(grep -r -l -F --exclude-dir=keyring --exclude-dir=bin --exclude=all-calls -- "$secret" "$tmp" || :)
   [ -z "$leaked" ] || fail_test "secret material written to: $leaked"
@@ -693,7 +693,10 @@ keyctl search "$ring" user "frostline:cryptline:$(printf '%s' "$OP_KEY_REF" | sh
   >/dev/null 2>&1 && fail_test "key still linked after purge"
 exit 0
 REAL
-  PATH="$tmp/bin:$wrappers:$(dirname -- "$real_keyctl"):$tmp/sys" \
+  # Link only keyctl: its directory may also hold the real op.
+  mkdir -p "$tmp/real-keyctl-bin"
+  ln -s "$real_keyctl" "$tmp/real-keyctl-bin/keyctl"
+  PATH="$tmp/bin:$wrappers:$tmp/real-keyctl-bin:$tmp/sys" \
     "$real_keyctl" session - sh "$tmp/real-keyring.sh" >/dev/null ||
     fail_test "real-keyring round trip failed"
   printf 'real-keyring round trip passed (%s)\n' "$real_keyctl"
