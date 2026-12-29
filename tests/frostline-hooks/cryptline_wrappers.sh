@@ -431,8 +431,15 @@ KEYCTL_FAIL=ring run_mode status-unreachable --status
 expect_eq "status unreachable rc" "$(mode_rc status-unreachable)" 2
 grep -q '^keyring unavailable (uncached): cannot reach keyring @u$' "$tmp/status-unreachable.stdout" ||
   fail_test "unreachable status lacks cause"
+# --purge cannot promise anything without a usable keyring.
 PATH="$path_without_keyctl" run_mode purge-no-keyctl --purge
-expect_eq "purge without keyctl rc" "$(mode_rc purge-no-keyctl)" 0
+expect_eq "purge without keyctl rc" "$(mode_rc purge-no-keyctl)" 2
+expect_eq "purge without keyctl" "$(mode_out purge-no-keyctl)" \
+  "keyring unavailable here (keyctl not found); nothing purged"
+KEYCTL_FAIL=ring run_mode purge-unreachable --purge
+expect_eq "purge unreachable rc" "$(mode_rc purge-unreachable)" 2
+grep -q '^keyring unavailable here (cannot reach keyring @u.*); nothing purged$' "$tmp/purge-unreachable.stdout" ||
+  fail_test "unreachable purge does not say nothing was purged"
 # --warm fails when it cannot cache, and on op failure.
 KEYCTL_FAIL=setperm run_mode warm-store-fails --warm
 [ "$(mode_rc warm-store-fails)" -ne 0 ] || fail_test "warm succeeded without caching"

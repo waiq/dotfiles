@@ -136,9 +136,14 @@ valid_key() {
     [ "$((bytes))" -eq 32 ]
 }
 
-# Unlink every live entry for this reference. Succeeds when nothing is cached.
+# Unlink every live entry for this reference. Succeeds when nothing is cached;
+# exits 2 when the keyring can't be used, since nothing could be checked.
 purge() {
-    command -v keyctl >/dev/null 2>&1 || return 0
+    problem=$(cache_problem)
+    if [ -n "$problem" ]; then
+        echo "keyring unavailable here ($problem); nothing purged"
+        exit 2
+    fi
     while id=$(keyctl search "$ring" user "$desc" 2>/dev/null); do
         keyctl unlink "$id" "$ring" >/dev/null 2>&1 || die "cannot unlink the cached key from keyring $ring"
     done
