@@ -18,6 +18,8 @@ export OP_KEY_REF='op://example/vault/cryptline-key'
 export OP_URI_REF='op://example/vault/mongodb-uri'
 # Valid Cryptline key shape: 44 characters of standard Base64, 32 bytes.
 export TEST_KEY='ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM='
+# Same shape, different bytes: a key that was rotated in 1Password.
+export ROTATED_KEY='cm90YXRlZC10ZXN0LWtleS0wMTIzNDU2Nzg5YWJjZGU='
 export PROVIDER_SECRET='provider-secret-marker'
 export KEY_SECRET='key-secret-marker'
 user_ring=1
@@ -61,6 +63,9 @@ STUB
 cat >"$tmp/bin/cryptline" <<'STUB'
 #!/bin/sh
 printf 'cryptline:%s\n' "$1" >>"$CALLS"
+input=$(cat; printf x)
+input=${input%x}
+printf '%s' "$input" | sha256sum >>"$CALLS.inputs"
 test "${CRYPTLINE_KEY-}" = "${CRYPTLINE_ACCEPTS:-$TEST_KEY}" || exit 42
 if [ "${FAIL_ENCRYPT-}" = yes ] && [ "$1" = encrypt ]; then
   echo "encrypt leaked $CRYPTLINE_KEY $KEY_SECRET" >&2
@@ -70,9 +75,12 @@ if [ "${FAIL_DECRYPT-}" = yes ] && [ "$1" = decrypt ]; then
   echo "decrypt leaked $CRYPTLINE_KEY $KEY_SECRET" >&2
   exit 44
 fi
+nl='
+'
+value=${input%%"$nl"*}
 case "$1" in
-  encrypt) IFS= read -r value || :; printf 'cryptline:%s\n' "$value" ;;
-  decrypt) IFS= read -r value || :; case "$value" in cryptline:*) printf '%s\n' "${value#cryptline:}" ;; *) exit 43 ;; esac ;;
+  encrypt) printf 'cryptline:%s\n' "$value" ;;
+  decrypt) case "$value" in cryptline:*) printf '%s\n' "${value#cryptline:}" ;; *) exit 43 ;; esac ;;
   *) exit 44 ;;
 esac
 STUB
@@ -186,6 +194,15 @@ case $cmd in
   *) fail "fake keyctl: unsupported command $cmd" ;;
 esac
 STUB
+# mktemp is logged so tests can prove a wrapper never buffers input on disk.
+real_mktemp=$(command -v mktemp)
+rm "$tmp/sys/mktemp"
+cat >"$tmp/sys/mktemp" <<STUB
+#!/bin/sh
+printf 'mktemp:%s\n' "\$*" >>"\$CALLS"
+exec "$real_mktemp" "\$@"
+STUB
+chmod +x "$tmp/sys/mktemp"
 chmod +x "$tmp/bin/op" "$tmp/bin/cryptline" "$tmp/keyctl-bin/keyctl"
 
 path_with_keyctl="$tmp/bin:$tmp/keyctl-bin:$wrappers:$tmp/sys"
@@ -200,6 +217,7 @@ reset_state() {
   mkdir -p "$KEYCTL_STATE/keys" "$KEYCTL_STATE/rings/1" "$KEYCTL_STATE/rings/2"
   echo 100 >"$KEYCTL_STATE/next"
   : >"$CALLS"
+  : >"$CALLS.inputs"
   unset KEYCTL_FAIL FAKE_NOW OP_KEY_FAIL OP_KEY_VALUE FROSTLINE_CRYPTLINE_KEY_TTL \
     FAIL_ENCRYPT FAIL_DECRYPT FAIL_PROVIDER CRYPTLINE_ACCEPTS 2>/dev/null || :
   PATH="$path_with_keyctl"
@@ -370,6 +388,49 @@ assert_failure_is_redacted decrypt frostline-cryptline-get-after <<'INPUT'
 cryptline:secret-plaintext-marker
 INPUT
 reset_state
+
+# --- a stale cached key is purged and refetched exactly once ---------------
+reset_state
+frostline-cryptline-key </dev/null >/dev/null             # cache TEST_KEY
+export OP_KEY_VALUE="$ROTATED_KEY" CRYPTLINE_ACCEPTS="$ROTATED_KEY"
+out=$(printf 'cryptline:rotated\n' | frostline-cryptline-get-after)
+expect_eq "stale retry output" "$out" rotated
+expect_eq "stale retry key reads" "$(key_reads)" 2
+expect_eq "stale retry decrypt attempts" "$(count_calls cryptline:decrypt)" 2
+id=$(cached_key_id) || fail_test "stale retry left no cached key"
+expect_eq "stale retry recached" "$(cat "$KEYCTL_STATE/keys/$id/payload")" "$ROTATED_KEY"
+out=$(printf 'cryptline:warm-again\n' | frostline-cryptline-get-after)
+expect_eq "after stale retry key reads" "$(key_reads)" 2
+
+# Still bad after the retry: hook error, no ciphertext fallback.
+reset_state
+CRYPTLINE_ACCEPTS="$ROTATED_KEY"
+export CRYPTLINE_ACCEPTS
+assert_failure_is_redacted still-bad frostline-cryptline-get-after <<'INPUT'
+cryptline:secret-plaintext-marker
+INPUT
+expect_eq "still-bad decrypt attempts" "$(count_calls cryptline:decrypt)" 2
+expect_eq "still-bad key reads" "$(key_reads)" 2
+
+# The retry decrypts exactly the bytes the first attempt saw.
+reset_state
+frostline-cryptline-key </dev/null >/dev/null
+export OP_KEY_VALUE="$ROTATED_KEY" CRYPTLINE_ACCEPTS="$ROTATED_KEY"
+original=$(printf 'cryptline:replay-me\n\n' | sha256sum)
+out=$(printf 'cryptline:replay-me\n\n' | frostline-cryptline-get-after)
+expect_eq "replay output" "$out" replay-me
+expect_eq "replay inputs seen" "$(wc -l <"$CALLS.inputs" | tr -d ' ')" 2
+expect_eq "replay distinct inputs" "$(sort -u "$CALLS.inputs" | wc -l | tr -d ' ')" 1
+expect_eq "replay input bytes" "$(head -n 1 "$CALLS.inputs")" "$original"
+
+# --- get-before keeps the miss candidate in memory --------------------------
+reset_state
+out=$(printf 'mongodb://caller\n' | frostline-cryptline-get-before)
+expect_eq "in-memory get-before miss" "$out" 'cryptline:mongodb://caller'
+out=$(printf 'cryptline:already\n' | frostline-cryptline-get-before)
+expect_eq "in-memory get-before hit" "$out" 'cryptline:already'
+if grep -q '^mktemp:' "$CALLS"; then fail_test "get-before created a temp file"; fi
+[ -z "$(find "$TMPDIR" -mindepth 1)" ] || fail_test "get-before left files in TMPDIR"
 
 # --- encrypt paths never retry -----------------------------------------------
 for wrapper in frostline-cryptline-get-before frostline-cryptline-put-before; do
