@@ -11,6 +11,7 @@ Current starter packages:
 - `wezterm`
 - `bin`
 - `opencode`
+- `frostline-hooks` (Frostline/Cryptline hook wrappers in `~/.local/libexec`; see its README)
 - `local` (local-only, untracked; created from `local.example`)
 
 Use from repo root:

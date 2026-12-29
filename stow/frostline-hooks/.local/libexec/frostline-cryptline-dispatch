@@ -1,0 +1,34 @@
+#!/bin/sh
+# Frostline hook entry point for the encrypted hook cache.
+# Loads the local 1Password references and runs the wrapper for one hook event.
+set -eu
+
+me=frostline-cryptline-dispatch
+here=$(dirname -- "$0")
+env_file="${XDG_CONFIG_HOME:-$HOME/.config}/frostline/cryptline.env"
+
+case "${1-}" in
+    get-miss|get-before|get-after|put-before) mode=$1 ;;
+    *)
+        echo "$me: usage: $me {get-miss|get-before|get-after|put-before}" >&2
+        exit 2
+        ;;
+esac
+
+if [ ! -r "$env_file" ]; then
+    echo "$me: missing local refs file $env_file (copy stow/local.example/.config/frostline/cryptline.env into stow/local and fill it)" >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "$env_file"
+for name in OP_URI_REF OP_KEY_REF; do
+    eval "value=\${$name-}"
+    if [ -z "$value" ]; then
+        echo "$me: $name is not set in $env_file" >&2
+        exit 1
+    fi
+done
+unset value
+export OP_URI_REF OP_KEY_REF
+
+exec "$here/frostline-cryptline-$mode"

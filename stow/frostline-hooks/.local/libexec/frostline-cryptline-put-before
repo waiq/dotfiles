@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+: "${OP_KEY_REF:?set OP_KEY_REF to a local 1Password URI reference}"
+key=$(op read "$OP_KEY_REF" 2>/dev/null) || { echo "cannot read Cryptline key" >&2; exit 1; }
+CRYPTLINE_KEY="$key" cryptline encrypt 2>/dev/null || {
+    echo "Cryptline encryption failed" >&2
+    exit 1
+}

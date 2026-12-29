@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp "${TMPDIR:-/tmp}/frostline-cryptline.XXXXXX")
+trap 'rm -f "$tmp"' EXIT HUP INT TERM
+cat >"$tmp"
+prefix=$(dd if="$tmp" bs=1 count=10 2>/dev/null || :)
+if [ "$prefix" = 'cryptline:' ]; then
+    cat "$tmp"
+    exit 0
+fi
+: "${OP_KEY_REF:?set OP_KEY_REF to a local 1Password URI reference}"
+key=$(op read "$OP_KEY_REF" 2>/dev/null) || { echo "cannot read Cryptline key" >&2; exit 1; }
+CRYPTLINE_KEY="$key" cryptline encrypt <"$tmp" 2>/dev/null || {
+    echo "Cryptline encryption failed" >&2
+    exit 1
+}

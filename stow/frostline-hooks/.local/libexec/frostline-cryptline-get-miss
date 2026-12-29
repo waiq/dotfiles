@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+: "${OP_URI_REF:?set OP_URI_REF to a local 1Password URI reference}"
+op read "$OP_URI_REF" 2>/dev/null || {
+    echo "cannot read provider value" >&2
+    exit 1
+}
