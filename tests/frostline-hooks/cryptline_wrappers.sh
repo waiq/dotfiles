@@ -320,6 +320,8 @@ assert_key_failure() {  # label expected-stderr-pattern
 }
 reset_state
 OP_KEY_FAIL=not-found assert_key_failure op-not-found 'not found in 1Password'
+grep -q -F "check OP_KEY_REF in ${XDG_CONFIG_HOME:-$HOME/.config}/frostline/cryptline.env" "$tmp/op-not-found.stderr" ||
+  fail_test "not-found error does not name the env file"
 OP_KEY_FAIL=auth assert_key_failure op-auth '1Password authorization failed'
 OP_KEY_FAIL=other assert_key_failure op-other '1Password read failed'
 grep -q -- '--warm' "$tmp/op-auth.stderr" || fail_test "auth failure does not point to --warm"
@@ -343,6 +345,7 @@ assert_fallback() {  # label
   expect_eq "$1 output" "$out" "$TEST_KEY"
   expect_eq "$1 stderr lines" "$(wc -l <"$tmp/$1.stderr" | tr -d ' ')" 1
   grep -q 'warning: key cache unavailable' "$tmp/$1.stderr" || fail_test "$1: no fallback warning"
+  grep -q 'check with frostline-cryptline-key --status' "$tmp/$1.stderr" || fail_test "$1: warning lacks next step"
   case "$(cat "$tmp/$1.stderr")" in
     *"$TEST_KEY"*|*'op://'*) fail_test "$1: warning leaked secret material" ;;
   esac
@@ -394,7 +397,7 @@ reset_state
 : >"$tmp/proc-keys"
 run_mode status-cold --status
 expect_eq "status cold rc" "$(mode_rc status-cold)" 1
-expect_eq "status cold" "$(mode_out status-cold)" "not cached"
+expect_eq "status cold" "$(mode_out status-cold)" "not cached; run frostline-cryptline-key --warm"
 run_mode warm --warm
 expect_eq "warm rc" "$(mode_rc warm)" 0
 expect_eq "warm key reads" "$(key_reads)" 1
@@ -422,16 +425,18 @@ run_mode purge-again --purge
 expect_eq "purge again rc" "$(mode_rc purge-again)" 0
 run_mode status-purged --status
 expect_eq "status purged rc" "$(mode_rc status-purged)" 1
-expect_eq "status purged" "$(mode_out status-purged)" "not cached"
+expect_eq "status purged" "$(mode_out status-purged)" "not cached; run frostline-cryptline-key --warm"
 
 # Degraded mode is visible in --status, with its cause.
 reset_state
 PATH="$path_without_keyctl" run_mode status-no-keyctl --status
 expect_eq "status no keyctl rc" "$(mode_rc status-no-keyctl)" 2
-expect_eq "status no keyctl" "$(mode_out status-no-keyctl)" "keyring unavailable (uncached): keyctl not found"
+expect_eq "status no keyctl" "$(mode_out status-no-keyctl)" \
+  "keyring unavailable (uncached): keyctl not found; install keyutils (home-manager base.nix) and re-apply Home Manager"
 KEYCTL_FAIL=ring run_mode status-unreachable --status
 expect_eq "status unreachable rc" "$(mode_rc status-unreachable)" 2
-grep -q '^keyring unavailable (uncached): cannot reach keyring @u$' "$tmp/status-unreachable.stdout" ||
+grep -q -x -F 'keyring unavailable (uncached): cannot reach keyring @u; run from a normal terminal (see README "Where it works")' \
+  "$tmp/status-unreachable.stdout" ||
   fail_test "unreachable status lacks cause"
 # --purge cannot promise anything without a usable keyring.
 PATH="$path_without_keyctl" run_mode purge-no-keyctl --purge
@@ -440,13 +445,19 @@ expect_eq "purge without keyctl" "$(mode_out purge-no-keyctl)" \
   "keyring unavailable here (keyctl not found); nothing purged"
 KEYCTL_FAIL=ring run_mode purge-unreachable --purge
 expect_eq "purge unreachable rc" "$(mode_rc purge-unreachable)" 2
-grep -q '^keyring unavailable here (cannot reach keyring @u.*); nothing purged$' "$tmp/purge-unreachable.stdout" ||
+grep -q -x -F 'keyring unavailable here (cannot reach keyring @u); nothing purged' "$tmp/purge-unreachable.stdout" ||
   fail_test "unreachable purge does not say nothing was purged"
 # --warm fails when it cannot cache, and on op failure.
 KEYCTL_FAIL=setperm run_mode warm-store-fails --warm
 [ "$(mode_rc warm-store-fails)" -ne 0 ] || fail_test "warm succeeded without caching"
 grep -q 'keyring unavailable' "$tmp/warm-store-fails.stderr" || fail_test "warm store failure unclear"
 expect_eq "warm store failure keys" "$(key_count)" 0
+reset_state
+PATH="$path_without_keyctl" run_mode warm-no-keyctl --warm
+[ "$(mode_rc warm-no-keyctl)" -ne 0 ] || fail_test "warm succeeded without keyctl"
+grep -q 'install keyutils (home-manager base.nix) and re-apply Home Manager' "$tmp/warm-no-keyctl.stderr" ||
+  fail_test "warm without keyctl does not name the fix"
+expect_eq "warm without keyctl key reads" "$(key_reads)" 0
 reset_state
 OP_KEY_FAIL=auth run_mode warm-auth --warm
 [ "$(mode_rc warm-auth)" -ne 0 ] || fail_test "warm succeeded on op failure"
@@ -517,6 +528,7 @@ reset_state
 FAIL_PROVIDER=yes
 export FAIL_PROVIDER
 assert_failure_is_redacted provider frostline-cryptline-get-miss
+grep -q '^frostline-cryptline-get-miss: ' "$tmp/provider.stderr" || fail_test "get-miss error lacks its name"
 reset_state
 OP_KEY_FAIL=other
 export OP_KEY_FAIL
@@ -558,6 +570,7 @@ assert_failure_is_redacted still-bad frostline-cryptline-get-after <<'INPUT'
 cryptline:secret-plaintext-marker
 INPUT
 expect_eq "still-bad decrypt attempts" "$(count_calls cryptline:decrypt)" 2
+grep -q '^frostline-cryptline-get-after: ' "$tmp/still-bad.stderr" || fail_test "get-after error lacks its name"
 expect_eq "still-bad key reads" "$(key_reads)" 2
 
 # The retry decrypts exactly the bytes the first attempt saw.
@@ -589,6 +602,7 @@ for wrapper in frostline-cryptline-get-before frostline-cryptline-put-before; do
 secret-plaintext-marker
 INPUT
   expect_eq "$wrapper encrypt attempts" "$(count_calls cryptline:encrypt)" 1
+  grep -q "^$wrapper: " "$tmp/no-retry-$wrapper.stderr" || fail_test "$wrapper error lacks its name"
   expect_eq "$wrapper key reads" "$(key_reads)" 1
 done
 reset_state

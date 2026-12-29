@@ -12,6 +12,6 @@ case $input in
 esac
 key=$("$(dirname -- "$0")/frostline-cryptline-key" </dev/null) || exit 1
 printf '%s' "$input" | CRYPTLINE_KEY="$key" cryptline encrypt 2>/dev/null || {
-    echo "Cryptline encryption failed" >&2
+    echo "frostline-cryptline-get-before: Cryptline encryption failed" >&2
     exit 1
 }

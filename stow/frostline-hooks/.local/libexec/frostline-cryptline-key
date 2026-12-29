@@ -120,7 +120,7 @@ read_key_from_op() {
     done
     case $verdict in
         "0 "*) ;;
-        *" not-found") die "key reference not found in 1Password (check OP_KEY_REF in ~/.config/frostline/cryptline.env)" ;;
+        *" not-found") die "key reference not found in 1Password (check OP_KEY_REF in $env_file)" ;;
         *" auth") die "1Password authorization failed; unlock 1Password and run \`$me --warm\`" ;;
         *) die "1Password read failed; run \`$me --warm\` to retry interactively" ;;
     esac
@@ -162,6 +162,15 @@ cache_problem() {
     fi
 }
 
+# "<cause>; <next step>" for a cache_problem cause.
+with_next_step() {
+    case $1 in
+        "keyctl not found") echo "$1; install keyutils (home-manager base.nix) and re-apply Home Manager" ;;
+        "cannot reach keyring"*) echo "$1; run from a normal terminal (see README \"Where it works\")" ;;
+        *) echo "$1" ;;
+    esac
+}
+
 # Remaining lifetime of key $1 as the kernel reports it (e.g. 7h, 42s).
 remaining() {
     hex=$(printf '%08x' "$1")
@@ -174,11 +183,11 @@ remaining() {
 show_status() {
     problem=$(cache_problem)
     if [ -n "$problem" ]; then
-        echo "keyring unavailable (uncached): $problem"
+        echo "keyring unavailable (uncached): $(with_next_step "$problem")"
         exit 2
     fi
     if ! id=$(keyctl search "$ring" user "$desc" 2>/dev/null) || ! keyctl pipe "$id" >/dev/null 2>&1; then
-        echo "not cached"
+        echo "not cached; run $me --warm"
         exit 1
     fi
     left=$(remaining "$id" 2>/dev/null) || left=
@@ -191,7 +200,7 @@ show_status() {
 
 warm() {
     problem=$(cache_problem)
-    [ -z "$problem" ] || die "keyring unavailable (uncached): $problem"
+    [ -z "$problem" ] || die "keyring unavailable (uncached): $(with_next_step "$problem")"
     read_key_from_op
     store_key "$key" || die "keyring unavailable (uncached): cannot store the key in keyring $ring"
     until=$(date -d "@$(($(date +%s) + ttl))" '+%Y-%m-%d %H:%M' 2>/dev/null) || until=
@@ -209,7 +218,7 @@ print_key() {
         problem="cannot store the key in keyring $ring"
     fi
     if [ -n "$problem" ]; then
-        say "warning: key cache unavailable ($problem); reading the key from 1Password on every call"
+        say "warning: key cache unavailable ($problem); reading the key from 1Password on every call; check with $me --status"
     fi
     printf '%s' "$key"
 }

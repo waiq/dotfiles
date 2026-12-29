@@ -2,6 +2,6 @@
 set -eu
 key=$("$(dirname -- "$0")/frostline-cryptline-key" </dev/null) || exit 1
 CRYPTLINE_KEY="$key" cryptline encrypt 2>/dev/null || {
-    echo "Cryptline encryption failed" >&2
+    echo "frostline-cryptline-put-before: Cryptline encryption failed" >&2
     exit 1
 }

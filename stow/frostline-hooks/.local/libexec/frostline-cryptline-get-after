@@ -21,6 +21,6 @@ if decrypt; then
 fi
 "$helper" --purge </dev/null >/dev/null 2>&1 || :
 decrypt || {
-    echo "Cryptline decryption failed (also with a freshly fetched key)" >&2
+    echo "frostline-cryptline-get-after: Cryptline decryption failed (also with a freshly fetched key)" >&2
     exit 1
 }
