@@ -64,11 +64,93 @@ cd ~/.my/dotfiles
    ```bash
    frostline-cryptline-key --warm && frostline-cryptline-key --status
    # cached for 28800s (until …)
-   # cached, expires in 8h
+   # cached, expires in 7h
    ```
 
    `keyring unavailable (uncached): keyctl not found` means `keyutils` isn't
-   installed yet (step 1).
+   installed yet (step 1). On a new machine without a key in 1Password yet,
+   follow [First-time setup / warm start](#first-time-setup--warm-start)
+   instead of this step.
+
+## First-time setup / warm start
+
+Do this once, after [Install](#install) steps 1, 3 and 4, to create the key
+and write the first encrypted record. No step prints the key or the URI.
+
+1. **Generate the key straight to the clipboard.** A Cryptline key is 32
+   random bytes as standard Base64: 44 characters ending in `=`. The
+   installed Cryptline (flake input v0.1.0) has no `keygen` yet, so use:
+
+   ```bash
+   head -c 32 /dev/urandom | base64 | tr -d '\n' | wl-copy                     # Wayland
+   head -c 32 /dev/urandom | base64 | tr -d '\n' | xclip -selection clipboard  # X11
+   head -c 32 /dev/urandom | base64 | tr -d '\n' | pbcopy                      # macOS
+   ```
+
+   Once a Cryptline release with `keygen` reaches the flake, the equivalent is
+   `cryptline keygen | tr -d '\n' | wl-copy` (same `xclip`/`pbcopy` variants).
+
+   In 1Password, create a dedicated item and add a **concealed** (password
+   type) field, then paste. Don't use 1Password's password generator: a
+   generated password is not a Cryptline key and fails with `not a valid
+   Cryptline key`. Then clear the clipboard:
+
+   ```bash
+   wl-copy --clear                             # Wayland
+   xclip -selection clipboard < /dev/null      # X11
+   pbcopy < /dev/null                          # macOS
+   ```
+
+   A clipboard history manager may still hold the key; delete that entry too.
+   Replacing the key later makes every stored token undecryptable.
+
+2. **Point the hooks at it.** Set `OP_KEY_REF` to the new field's reference
+   (`op://<vault>/<item>/<field>`) and `OP_URI_REF` to the MongoDB URI's
+   reference in the refs file from [Install](#install) step 2
+   (`stow/local/.config/frostline/cryptline.env`, stowed to
+   `~/.config/frostline/cryptline.env`). Check what the hooks will read; this
+   prints the reference and never calls `op`:
+
+   ```bash
+   ( . ~/.config/frostline/cryptline.env; echo "$OP_KEY_REF" )
+   ```
+
+3. **Check the stored shape without printing it.** One 1Password approval:
+
+   ```bash
+   ( . ~/.config/frostline/cryptline.env
+     op read "$OP_KEY_REF" | awk '{n=length($0); b=$0; gsub(/[A-Za-z0-9+\/=]/,"",b); print n" chars, "length(b)" non-Base64"}' )
+   # 44 chars, 0 non-Base64
+   ```
+
+   Anything else (for example `76 chars, 10 non-Base64`) means the field holds
+   a password, not a key: go back to step 1.
+
+4. **Warm the cache.** One 1Password approval, then no more for the TTL:
+
+   ```bash
+   frostline-cryptline-key --warm     # cached for 28800s (until 2026-12-29 20:30)
+   frostline-cryptline-key --status   # cached, expires in 7h
+   ```
+
+5. **Write the first encrypted record.** An existing plaintext record stays
+   plaintext until the next write. Refresh it from 1Password through the
+   hooks, then check that the newest record is a Cryptline token:
+
+   ```bash
+   frostline refresh --key svc-discovery-api/prod/mongodb-uri
+   # rev=… appended=true
+   frostline history --key svc-discovery-api/prod/mongodb-uri --limit 1 | grep -o 'value=cryptline:v1:'
+   # value=cryptline:v1:
+   ```
+
+   `grep -o` shows only the prefix, so a record that is still plaintext prints
+   nothing instead of the URI. Earlier plaintext records remain in the
+   history.
+
+6. **Daily use.** Run `frostline-cryptline-key --warm` once at the start of a
+   session, and `frostline-cryptline-key --purge` when you step away. See
+   [Use the key cache](#use-the-key-cache).
 
 ## Use the key cache
 
@@ -171,7 +253,7 @@ own wrapper and credential path.
 | `key reference not found in 1Password` | Wrong `OP_KEY_REF` | Fix the ref in `cryptline.env`. |
 | `1Password authorization failed` | Approval window dismissed or timed out, or 1Password locked | Unlock 1Password, run `--warm`. |
 | `1Password read failed` | Any other `op` failure | Run `--warm` in a terminal to see what `op` asks for. |
-| `not a valid Cryptline key` | The 1Password field isn't a 44-character Base64 key | Fix the field; Cryptline requires exactly 32 bytes. |
+| `not a valid Cryptline key` | The 1Password field holds a password (often a 1Password-generated one), not a 44-character Base64 key | Generate a new key and replace the field ([First-time setup](#first-time-setup--warm-start) step 1, or `cryptline keygen` once available), then `--warm`. |
 | `--status` says `keyring unavailable (uncached): keyctl not found` | `keyutils` not installed | Apply Home Manager with `keyutils`. |
 | `prints the raw key for hooks only` | Ran the helper without an option in a terminal | Use `--status` or `--warm`. |
 | `--status` says `cannot reach keyring @u` | Unusual launch context (see the table above) | Run from a normal terminal; check `keyctl describe @u`. |
