@@ -1,14 +1,34 @@
 #!/bin/sh
+# Behaviour tests for the frostline-hooks wrappers, dispatch and key helper.
+# op, cryptline and keyctl are stubs; nothing here talks to 1Password or the
+# real kernel keyring.
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 wrappers="$repo/stow/frostline-hooks/.local/libexec"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-mkdir -p "$tmp/bin"
+
+# Scripts under test get their own TMPDIR so the leak scan covers it.
+mkdir "$tmp/scratch"
+export TMPDIR="$tmp/scratch"
 export CALLS="$tmp/calls"
+export KEYCTL_STATE="$tmp/keyring"
 export OP_KEY_REF='op://example/vault/cryptline-key'
 export OP_URI_REF='op://example/vault/mongodb-uri'
+# Valid Cryptline key shape: 44 characters of standard Base64, 32 bytes.
+export TEST_KEY='ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM='
+export PROVIDER_SECRET='provider-secret-marker'
+export KEY_SECRET='key-secret-marker'
+user_ring=1
+
+# --- sandboxed PATH: stubs plus the few system tools the scripts need -------
+mkdir -p "$tmp/bin" "$tmp/keyctl-bin" "$tmp/sys"
+for tool in sh env cat grep sed wc head tail tr cut dirname basename mktemp \
+    rm mkdir touch chmod sha256sum base64 find sort dd; do
+    path=$(command -v "$tool") || { echo "missing test dependency: $tool" >&2; exit 1; }
+    ln -s "$path" "$tmp/sys/$tool"
+done
 
 cat >"$tmp/bin/op" <<'STUB'
 #!/bin/sh
@@ -17,19 +37,31 @@ if [ "${FAIL_PROVIDER-}" = yes ]; then
   echo "provider leaked $PROVIDER_SECRET" >&2
   exit 41
 fi
-if [ "${FAIL_KEY_READ-}" = yes ] && [ "$*" = "read $OP_KEY_REF" ]; then
-  echo "key read leaked $KEY_SECRET" >&2
-  exit 41
+if [ "$*" = "read $OP_KEY_REF" ]; then
+  case "${OP_KEY_FAIL-}" in
+    not-found)
+      echo "[ERROR] 2026/12/29 12:00:00 could not read secret '$OP_KEY_REF': \"cryptline-key\" isn't an item in the \"vault\" vault ($KEY_SECRET)" >&2
+      exit 1 ;;
+    auth)
+      echo "[ERROR] 2026/12/29 12:00:00 authorization prompt dismissed, please try again ($KEY_SECRET)" >&2
+      exit 1 ;;
+    other)
+      echo "key read leaked $KEY_SECRET" >&2
+      exit 41 ;;
+  esac
+  printf '%s\n' "${OP_KEY_VALUE:-$TEST_KEY}"
+  exit 0
 fi
 case "$*" in
-  "read $OP_KEY_REF") printf 'ZmFrZS1rZXk=\n' ;;
   "read $OP_URI_REF") printf 'mongodb://placeholder\n' ;;
   *) exit 41 ;;
 esac
 STUB
+
 cat >"$tmp/bin/cryptline" <<'STUB'
 #!/bin/sh
-test "${CRYPTLINE_KEY-}" = 'ZmFrZS1rZXk=' || exit 42
+printf 'cryptline:%s\n' "$1" >>"$CALLS"
+test "${CRYPTLINE_KEY-}" = "${CRYPTLINE_ACCEPTS:-$TEST_KEY}" || exit 42
 if [ "${FAIL_ENCRYPT-}" = yes ] && [ "$1" = encrypt ]; then
   echo "encrypt leaked $CRYPTLINE_KEY $KEY_SECRET" >&2
   exit 43
@@ -44,72 +76,315 @@ case "$1" in
   *) exit 44 ;;
 esac
 STUB
-chmod +x "$tmp/bin/op" "$tmp/bin/cryptline"
-export PATH="$tmp/bin:$wrappers:$PATH"
 
+# File-backed keyctl. Keys and keyrings share one id space:
+#   $KEYCTL_STATE/keys/<id>/{desc,payload,perm,expiry}
+#   $KEYCTL_STATE/rings/<id>/<key-id>   (membership)
+# Ring 1 is the user keyring (@u); ring 2 is the caller's session (@s).
+# KEYCTL_FAIL lists failing operations (e.g. "setperm timeout link ring");
+# "ring" makes the user keyring unreachable. A file named pipe-fail-once
+# makes the next pipe fail. FAKE_NOW is the clock for expiry.
+cat >"$tmp/keyctl-bin/keyctl" <<'STUB'
+#!/bin/sh
+set -eu
+st=$KEYCTL_STATE
+printf 'keyctl:%s\n' "$*" >>"$CALLS"
+now=${FAKE_NOW:-1000}
+fail() { echo "keyctl: $1" >&2; exit 1; }
+knob() { case " ${KEYCTL_FAIL-} " in *" $1 "*) return 0 ;; esac; return 1; }
+new_id() { n=$(cat "$st/next"); echo $((n + 1)) >"$st/next"; echo "$n"; }
+resolve() {
+  case $1 in
+    @u) r=1 ;;
+    @s) r=${FAKE_SESSION:-2} ;;
+    *) r=$1 ;;
+  esac
+  if [ "$r" = 1 ] && knob ring; then fail "Permission denied"; fi
+  [ -d "$st/rings/$r" ] || fail "Required key not available"
+  echo "$r"
+}
+expired() {
+  e=$(cat "$st/keys/$1/expiry")
+  [ -n "$e" ] && [ "$now" -ge "$e" ]
+}
+link_into() {  # displaces a same-description key, like the kernel
+  for m in "$st/rings/$2"/*; do
+    [ -e "$m" ] || continue
+    [ "$(cat "$st/keys/${m##*/}/desc")" = "$(cat "$st/keys/$1/desc")" ] && rm -f "$m"
+  done
+  touch "$st/rings/$2/$1"
+}
+gc() {
+  for k in "$st/keys"/*; do
+    [ -e "$k" ] || continue
+    linked=no
+    for m in "$st/rings"/*/"${k##*/}"; do [ -e "$m" ] && linked=yes; done
+    [ "$linked" = yes ] || rm -rf "$k"
+  done
+}
+cmd=$1
+shift
+case $cmd in
+  add) touch "$st/add-used"; fail "fake keyctl refuses add: key material in argv" ;;
+  describe) r=$(resolve "$1"); echo "$r: alswrv-----v------------  1000  1000 keyring: ring$r" ;;
+  search)
+    r=$(resolve "$1")
+    for m in "$st/rings/$r"/*; do
+      [ -e "$m" ] || continue
+      k=${m##*/}
+      if [ "$(cat "$st/keys/$k/desc")" = "$3" ]; then
+        expired "$k" && fail "Key has expired"
+        echo "$k"
+        exit 0
+      fi
+    done
+    fail "Required key not available" ;;
+  pipe)
+    if [ -e "$st/pipe-fail-once" ]; then rm -f "$st/pipe-fail-once"; fail "Key has expired"; fi
+    [ -d "$st/keys/$1" ] || fail "Required key not available"
+    expired "$1" && fail "Key has expired"
+    cat "$st/keys/$1/payload" ;;
+  padd)
+    knob padd && fail "Disk quota exceeded"
+    r=$(resolve "$3")
+    k=$(new_id)
+    mkdir "$st/keys/$k"
+    cat >"$st/keys/$k/payload"
+    printf '%s' "$2" >"$st/keys/$k/desc"
+    echo 0x3f010000 >"$st/keys/$k/perm"
+    : >"$st/keys/$k/expiry"
+    link_into "$k" "$r"
+    echo "$k" ;;
+  timeout)
+    knob timeout && fail "Permission denied"
+    [ -d "$st/keys/$1" ] || fail "Required key not available"
+    if [ "$2" = 0 ]; then : >"$st/keys/$1/expiry"; else echo $((now + $2)) >"$st/keys/$1/expiry"; fi ;;
+  setperm)
+    knob setperm && fail "Permission denied"
+    [ -d "$st/keys/$1" ] || fail "Required key not available"
+    echo "$2" >"$st/keys/$1/perm" ;;
+  link)
+    knob link && fail "Permission denied"
+    r=$(resolve "$2")
+    link_into "$1" "$r" ;;
+  unlink)
+    r=$(resolve "$2")
+    [ -e "$st/rings/$r/$1" ] || fail "No such file or directory"
+    rm -f "$st/rings/$r/$1"
+    gc ;;
+  session)
+    [ "$1" = - ] || fail "fake keyctl supports only anonymous sessions"
+    shift
+    s=$(new_id)
+    mkdir "$st/rings/$s"
+    echo "Joined session keyring: $s"
+    rc=0
+    FAKE_SESSION=$s "$@" || rc=$?
+    rm -rf "$st/rings/$s"
+    gc
+    exit "$rc" ;;
+  *) fail "fake keyctl: unsupported command $cmd" ;;
+esac
+STUB
+chmod +x "$tmp/bin/op" "$tmp/bin/cryptline" "$tmp/keyctl-bin/keyctl"
+
+path_with_keyctl="$tmp/bin:$tmp/keyctl-bin:$wrappers:$tmp/sys"
+path_without_keyctl="$tmp/bin:$wrappers:$tmp/sys"
+export PATH="$path_with_keyctl"
+
+# --- helpers -----------------------------------------------------------------
+reset_state() {
+  if [ -e "$KEYCTL_STATE/add-used" ]; then fail_test "keyctl add was used (key in argv)"; fi
+  if [ -e "$CALLS" ]; then cat "$CALLS" >>"$tmp/all-calls"; fi
+  rm -rf "$KEYCTL_STATE"
+  mkdir -p "$KEYCTL_STATE/keys" "$KEYCTL_STATE/rings/1" "$KEYCTL_STATE/rings/2"
+  echo 100 >"$KEYCTL_STATE/next"
+  : >"$CALLS"
+  unset KEYCTL_FAIL FAKE_NOW OP_KEY_FAIL OP_KEY_VALUE FROSTLINE_CRYPTLINE_KEY_TTL \
+    FAIL_ENCRYPT FAIL_DECRYPT FAIL_PROVIDER CRYPTLINE_ACCEPTS 2>/dev/null || :
+  PATH="$path_with_keyctl"
+}
+fail_test() { echo "FAIL: $*" >&2; exit 1; }
+count_calls() { grep -c -x -F "$1" "$CALLS" || :; }
+key_reads() { count_calls "op:read $OP_KEY_REF"; }
+cached_key_id() {  # the one key linked into the user keyring, if any
+  for m in "$KEYCTL_STATE/rings/$user_ring"/*; do
+    [ -e "$m" ] && { echo "${m##*/}"; return 0; }
+  done
+  return 1
+}
+key_count() { find "$KEYCTL_STATE/keys" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '; }
+expect_eq() {  # label actual expected
+  [ "$2" = "$3" ] || fail_test "$1: got '$2', want '$3'"
+}
+
+# --- cold miss fills the cache; warm hit skips 1Password ---------------------
+reset_state
+out=$(printf 'cryptline:cold\n' | frostline-cryptline-get-after)
+expect_eq "cold get-after output" "$out" cold
+expect_eq "cold miss key reads" "$(key_reads)" 1
+id=$(cached_key_id) || fail_test "cold miss cached nothing in @u"
+expect_eq "cached payload" "$(cat "$KEYCTL_STATE/keys/$id/payload")" "$TEST_KEY"
+expect_eq "cached perm" "$(cat "$KEYCTL_STATE/keys/$id/perm")" 0x3f0b0000
+expect_eq "cached expiry" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" $((1000 + 28800))
+grep -q '^keyctl:session - ' "$CALLS" || fail_test "key was not staged in an anonymous session"
+out=$(printf 'cryptline:warm\n' | frostline-cryptline-get-after)
+expect_eq "warm get-after output" "$out" warm
+expect_eq "warm hit key reads" "$(key_reads)" 1
+
+# --- TTL is configurable; an invalid TTL fails closed -------------------------
+reset_state
+FROSTLINE_CRYPTLINE_KEY_TTL=60 frostline-cryptline-key </dev/null >/dev/null
+id=$(cached_key_id) || fail_test "TTL fill cached nothing"
+expect_eq "configured expiry" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" 1060
+for bad_ttl in 0 -5 abc 1.5 '8h' ' 60'; do
+  reset_state
+  FROSTLINE_CRYPTLINE_KEY_TTL=$bad_ttl frostline-cryptline-key </dev/null \
+    >"$tmp/ttl.stdout" 2>"$tmp/ttl.stderr" && fail_test "TTL '$bad_ttl' accepted"
+  test ! -s "$tmp/ttl.stdout" || fail_test "TTL '$bad_ttl' printed output"
+  grep -q 'FROSTLINE_CRYPTLINE_KEY_TTL' "$tmp/ttl.stderr" || fail_test "TTL '$bad_ttl' error unclear"
+  expect_eq "TTL '$bad_ttl' key reads" "$(key_reads)" 0
+  expect_eq "TTL '$bad_ttl' keys" "$(key_count)" 0
+done
+
+# --- expiry and a pipe failure after search are a miss, once -----------------
+reset_state
+FROSTLINE_CRYPTLINE_KEY_TTL=60 FAKE_NOW=1000 frostline-cryptline-key </dev/null >/dev/null
+out=$(FROSTLINE_CRYPTLINE_KEY_TTL=60 FAKE_NOW=1059 frostline-cryptline-key </dev/null)
+expect_eq "before expiry key reads" "$(key_reads)" 1
+out=$(FROSTLINE_CRYPTLINE_KEY_TTL=60 FAKE_NOW=1060 frostline-cryptline-key </dev/null)
+expect_eq "after expiry output" "$out" "$TEST_KEY"
+expect_eq "after expiry key reads" "$(key_reads)" 2
+id=$(cached_key_id) || fail_test "refill after expiry cached nothing"
+expect_eq "refilled expiry" "$(cat "$KEYCTL_STATE/keys/$id/expiry")" 1120
+touch "$KEYCTL_STATE/pipe-fail-once"
+out=$(FAKE_NOW=1061 frostline-cryptline-key </dev/null)
+expect_eq "pipe failure output" "$out" "$TEST_KEY"
+expect_eq "pipe failure key reads" "$(key_reads)" 3
+
+# --- op failure: nonzero, redacted, distinct, nothing cached -----------------
+assert_key_failure() {  # label expected-stderr-pattern
+  frostline-cryptline-key </dev/null >"$tmp/$1.stdout" 2>"$tmp/$1.stderr" &&
+    fail_test "$1: helper unexpectedly succeeded"
+  test ! -s "$tmp/$1.stdout" || fail_test "$1: helper printed output"
+  grep -q "$2" "$tmp/$1.stderr" || fail_test "$1: stderr does not match '$2'"
+  expect_eq "$1 stderr lines" "$(wc -l <"$tmp/$1.stderr" | tr -d ' ')" 1
+  case "$(cat "$tmp/$1.stderr")" in
+    *"$KEY_SECRET"*|*"$TEST_KEY"*|*'op://'*|*'[ERROR]'*) fail_test "$1: stderr leaked op output" ;;
+  esac
+  expect_eq "$1 keys" "$(key_count)" 0
+}
+reset_state
+OP_KEY_FAIL=not-found assert_key_failure op-not-found 'not found in 1Password'
+OP_KEY_FAIL=auth assert_key_failure op-auth '1Password authorization failed'
+OP_KEY_FAIL=other assert_key_failure op-other '1Password read failed'
+grep -q -- '--warm' "$tmp/op-auth.stderr" || fail_test "auth failure does not point to --warm"
+
+# --- a key of the wrong shape is never cached --------------------------------
+for bad_key in 'ZmFrZS1rZXk=' 'ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM' \
+    'ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhYm!=' 'ZnJvc3RsaW5lLXRlc3Qta2V5LTAxMjM0NTY3ODlhY==='; do
+  reset_state
+  OP_KEY_VALUE=$bad_key assert_key_failure "bad-key" 'not a valid Cryptline key'
+done
+
+# --- cache unavailable: uncached op fallback, one warning, no partial key ----
+assert_fallback() {  # label
+  out=$(frostline-cryptline-key </dev/null 2>"$tmp/$1.stderr") || fail_test "$1: fallback failed"
+  expect_eq "$1 output" "$out" "$TEST_KEY"
+  expect_eq "$1 stderr lines" "$(wc -l <"$tmp/$1.stderr" | tr -d ' ')" 1
+  grep -q 'warning: key cache unavailable' "$tmp/$1.stderr" || fail_test "$1: no fallback warning"
+  case "$(cat "$tmp/$1.stderr")" in
+    *"$TEST_KEY"*|*'op://'*) fail_test "$1: warning leaked secret material" ;;
+  esac
+  expect_eq "$1 keys left" "$(key_count)" 0
+}
+for knob in setperm timeout link padd; do
+  reset_state
+  KEYCTL_FAIL=$knob assert_fallback "store-$knob"
+  expect_eq "store-$knob key reads" "$(key_reads)" 1
+done
+reset_state
+KEYCTL_FAIL=ring assert_fallback unreachable-ring
+reset_state
+PATH="$path_without_keyctl" assert_fallback no-keyctl
+grep -q 'keyctl not found' "$tmp/no-keyctl.stderr" || fail_test "no-keyctl warning lacks cause"
+PATH="$path_without_keyctl" assert_fallback no-keyctl-again
+expect_eq "no-keyctl key reads" "$(key_reads)" 2
+reset_state
+PATH="$path_without_keyctl" OP_KEY_FAIL=auth assert_key_failure fallback-op-auth '1Password authorization failed'
+reset_state
+KEYCTL_FAIL=setperm OP_KEY_FAIL=not-found assert_key_failure fallback-op-missing 'not found in 1Password'
+# A fallback key still decrypts through the wrapper.
+reset_state
+out=$(printf 'cryptline:degraded\n' | PATH="$path_without_keyctl" frostline-cryptline-get-after 2>/dev/null)
+expect_eq "degraded get-after" "$out" degraded
+
+# --- legacy wrapper behaviour -------------------------------------------------
+reset_state
 before=$(printf 'mongodb://caller\n' | frostline-cryptline-get-before)
-test "$before" = 'cryptline:mongodb://caller'
+expect_eq "get-before miss" "$before" 'cryptline:mongodb://caller'
 after=$(printf 'cryptline:cached\n' | frostline-cryptline-get-after)
-test "$after" = cached
-initial=$(printf 'cryptline:initial-fill\n' | frostline-cryptline-get-after)
-test "$initial" = initial-fill
+expect_eq "get-after" "$after" cached
 hit=$(printf 'cryptline:already-encrypted\n' | frostline-cryptline-get-before)
-test "$hit" = 'cryptline:already-encrypted'
+expect_eq "get-before hit" "$hit" 'cryptline:already-encrypted'
 miss=$(frostline-cryptline-get-miss)
-test "$miss" = 'mongodb://placeholder'
+expect_eq "get-miss" "$miss" 'mongodb://placeholder'
 put=$(printf 'refresh-candidate\n' | frostline-cryptline-put-before)
-test "$put" = 'cryptline:refresh-candidate'
-test "$(grep -c "^op:read $OP_KEY_REF\$" "$CALLS")" -eq 4
-test "$(grep -c "^op:read $OP_URI_REF\$" "$CALLS")" -eq 1
+expect_eq "put-before" "$put" 'cryptline:refresh-candidate'
+expect_eq "key reads across wrappers" "$(key_reads)" 1
+expect_eq "uri reads" "$(count_calls "op:read $OP_URI_REF")" 1
 
 assert_failure_is_redacted() {
   label=$1
   shift
   stdout_file="$tmp/$label.stdout"
   stderr_file="$tmp/$label.stderr"
-  "$@" >"$stdout_file" 2>"$stderr_file" && {
-    echo "$label unexpectedly succeeded" >&2
-    exit 1
-  }
-  test ! -s "$stdout_file" || {
-    echo "$label produced fallback stdout" >&2
-    exit 1
-  }
-  output=$(cat "$stderr_file")
-  case "$output" in
-    *"$PROVIDER_SECRET"*|*"$KEY_SECRET"*|*'ZmFrZS1rZXk='*)
-      echo "$label leaked secret material in diagnostics" >&2
-      exit 1
-      ;;
+  "$@" >"$stdout_file" 2>"$stderr_file" && fail_test "$label unexpectedly succeeded"
+  test ! -s "$stdout_file" || fail_test "$label produced fallback stdout"
+  case "$(cat "$stderr_file")" in
+    *"$PROVIDER_SECRET"*|*"$KEY_SECRET"*|*"$TEST_KEY"*|*'op://'*)
+      fail_test "$label leaked secret material in diagnostics" ;;
   esac
 }
 
-export PROVIDER_SECRET='provider-secret-marker'
-export KEY_SECRET='key-secret-marker'
+reset_state
 FAIL_PROVIDER=yes
 export FAIL_PROVIDER
 assert_failure_is_redacted provider frostline-cryptline-get-miss
-unset FAIL_PROVIDER
-FAIL_KEY_READ=yes
-export FAIL_KEY_READ
+reset_state
+OP_KEY_FAIL=other
+export OP_KEY_FAIL
 assert_failure_is_redacted key-read frostline-cryptline-get-after <<'INPUT'
 cryptline:secret-plaintext-marker
 INPUT
-unset FAIL_KEY_READ
+reset_state
 FAIL_ENCRYPT=yes
 export FAIL_ENCRYPT
 assert_failure_is_redacted encrypt frostline-cryptline-put-before <<'INPUT'
 secret-plaintext-marker
 INPUT
-unset FAIL_ENCRYPT
+reset_state
 FAIL_DECRYPT=yes
 export FAIL_DECRYPT
 assert_failure_is_redacted decrypt frostline-cryptline-get-after <<'INPUT'
 cryptline:secret-plaintext-marker
 INPUT
-unset FAIL_DECRYPT
+reset_state
 
-# Dispatch reads the refs from the local env file, not from the caller.
+# --- encrypt paths never retry -----------------------------------------------
+for wrapper in frostline-cryptline-get-before frostline-cryptline-put-before; do
+  reset_state
+  FAIL_ENCRYPT=yes
+  export FAIL_ENCRYPT
+  assert_failure_is_redacted "no-retry-$wrapper" "$wrapper" <<'INPUT'
+secret-plaintext-marker
+INPUT
+  expect_eq "$wrapper encrypt attempts" "$(count_calls cryptline:encrypt)" 1
+  expect_eq "$wrapper key reads" "$(key_reads)" 1
+done
+reset_state
+
+# --- dispatch reads the refs from the local env file, not from the caller ----
 mkdir -p "$tmp/config/frostline"
 cat >"$tmp/config/frostline/cryptline.env" <<ENV
 OP_URI_REF='$OP_URI_REF'
@@ -119,34 +394,29 @@ dispatch() {
   env -u OP_KEY_REF -u OP_URI_REF XDG_CONFIG_HOME="$tmp/config" frostline-cryptline-dispatch "$@"
 }
 via_dispatch=$(dispatch get-miss)
-test "$via_dispatch" = 'mongodb://placeholder'
+expect_eq "dispatch get-miss" "$via_dispatch" 'mongodb://placeholder'
 via_dispatch=$(printf 'mongodb://caller\n' | dispatch get-before)
-test "$via_dispatch" = 'cryptline:mongodb://caller'
+expect_eq "dispatch get-before" "$via_dispatch" 'cryptline:mongodb://caller'
 via_dispatch=$(printf 'cryptline:cached\n' | dispatch get-after)
-test "$via_dispatch" = cached
+expect_eq "dispatch get-after" "$via_dispatch" cached
 via_dispatch=$(printf 'candidate\n' | dispatch put-before)
-test "$via_dispatch" = 'cryptline:candidate'
+expect_eq "dispatch put-before" "$via_dispatch" 'cryptline:candidate'
 
 assert_dispatch_refused() {
   label=$1
   config=$2
   shift 2
   env -u OP_KEY_REF -u OP_URI_REF XDG_CONFIG_HOME="$config" \
-    frostline-cryptline-dispatch "$@" </dev/null >"$tmp/$label.stdout" 2>"$tmp/$label.stderr" && {
-    echo "$label: dispatch unexpectedly succeeded" >&2
-    exit 1
-  }
-  test ! -s "$tmp/$label.stdout"
-  grep -q 'frostline-cryptline-dispatch' "$tmp/$label.stderr" || {
-    echo "$label: dispatch error does not name itself" >&2
-    exit 1
-  }
+    frostline-cryptline-dispatch "$@" </dev/null >"$tmp/$label.stdout" 2>"$tmp/$label.stderr" &&
+    fail_test "$label: dispatch unexpectedly succeeded"
+  test ! -s "$tmp/$label.stdout" || fail_test "$label: dispatch wrote stdout"
+  grep -q 'frostline-cryptline-dispatch' "$tmp/$label.stderr" ||
+    fail_test "$label: dispatch error does not name itself"
   if grep -q 'op://' "$tmp/$label.stderr"; then
-    echo "$label: dispatch error leaked a reference" >&2
-    exit 1
+    fail_test "$label: dispatch error leaked a reference"
   fi
 }
-calls_before=$(wc -l <"$CALLS")
+reset_state
 assert_dispatch_refused missing-env "$tmp/no-config" get-miss
 grep -q 'cryptline.env' "$tmp/missing-env.stderr"
 mkdir -p "$tmp/partial/frostline"
@@ -154,6 +424,16 @@ printf "OP_URI_REF='%s'\n" "$OP_URI_REF" >"$tmp/partial/frostline/cryptline.env"
 assert_dispatch_refused incomplete-env "$tmp/partial" get-after
 grep -q 'OP_KEY_REF' "$tmp/incomplete-env.stderr"
 assert_dispatch_refused unknown-mode "$tmp/config" not-a-mode
-test "$(wc -l <"$CALLS")" -eq "$calls_before"
+expect_eq "refused dispatch calls" "$(wc -l <"$CALLS" | tr -d ' ')" 0
 
-printf 'wrapper success and redacted failure cases passed\n'
+# --- leak checks --------------------------------------------------------------
+reset_state
+grep -q '^keyctl:' "$tmp/all-calls" || fail_test "leak check saw no keyctl calls"
+if grep -q '^keyctl:add ' "$tmp/all-calls"; then fail_test "keyctl add was invoked"; fi
+for secret in "$TEST_KEY" 'mongodb://placeholder' 'mongodb://caller' 'secret-plaintext-marker'; do
+  if grep -q -F -- "$secret" "$tmp/all-calls"; then fail_test "argv log contains secret material"; fi
+  leaked=$(grep -r -l -F --exclude-dir=keyring --exclude-dir=bin --exclude=all-calls -- "$secret" "$tmp" || :)
+  [ -z "$leaked" ] || fail_test "secret material written to: $leaked"
+done
+
+printf 'frostline-hooks wrapper tests passed\n'

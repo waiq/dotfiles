@@ -82,6 +82,7 @@
     herdr.packages.${system}.default
     frostline.packages.${system}.default
     cryptline.packages.${system}.default
+    keyutils # keyctl for the frostline-hooks Cryptline key cache
   ];
 
   home.stateVersion = "25.05";
