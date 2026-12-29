@@ -5,7 +5,7 @@
 set -eu
 
 caller_path=$PATH
-repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 wrappers="$repo/stow/frostline-hooks/.local/libexec"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -139,6 +139,7 @@ shift
 case $cmd in
   add) touch "$st/add-used"; fail "fake keyctl refuses add: key material in argv" ;;
   describe) r=$(resolve "$1"); echo "$r: alswrv-----v------------  1000  1000 keyring: ring$r" ;;
+  id) resolve "$1" ;;
   search)
     r=$(resolve "$1")
     for m in "$st/rings/$r"/*; do
@@ -698,7 +699,7 @@ line=$(grep "^$(printf '%08x' "$id") " /proc/keys) || fail_test "key not in /pro
 set -- $line
 [ "$5" = 3f0b0000 ] || fail_test "perm is $5"
 [ "$4" != perm ] || fail_test "key has no timeout"
-ring=$(keyctl describe @s | cut -d: -f1 | tr -d ' ')
+ring=$(keyctl id @s)
 # Not possessed from another session: readable, but its TTL is protected.
 keyctl session - sh -c '
   [ "$(keyctl pipe "$1")" = "$TEST_KEY" ] || exit 11

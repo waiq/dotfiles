@@ -64,9 +64,9 @@ cached_key() {
 
 # Store $1 so that it only becomes visible in $ring with perm and TTL set.
 store_key() {
-    ring_id=$(keyctl describe "$ring" 2>/dev/null) || return 1
-    ring_id=${ring_id%%:*}
-    ring_id=$(printf '%s' "$ring_id" | tr -d ' ')
+    # Resolve the real serial: special IDs such as @s (-3) would point at the
+    # staging session's own throwaway keyring inside `keyctl session -`.
+    ring_id=$(keyctl id "$ring" 2>/dev/null) || return 1
     # shellcheck disable=SC2016 # expanded by the staging shell
     stage='id=$(keyctl padd user "$1" @s) && keyctl timeout "$id" "$2" && keyctl setperm "$id" "$3" && keyctl link "$id" "$4"'
     printf '%s' "$1" |
