@@ -93,7 +93,8 @@ STUB
 #   $KEYCTL_STATE/rings/<id>/<key-id>   (membership)
 # Ring 1 is the user keyring (@u); ring 2 is the caller's session (@s).
 # KEYCTL_FAIL lists failing operations (e.g. "setperm timeout link ring");
-# "ring" makes the user keyring unreachable. A file named pipe-fail-once
+# "ring" makes the user keyring unreachable; "readback" makes pipe fail once
+# a key has been linked into the user keyring. A file named pipe-fail-once
 # makes the next pipe fail. FAKE_NOW is the clock for expiry.
 cat >"$tmp/keyctl-bin/keyctl" <<'STUB'
 #!/bin/sh
@@ -152,6 +153,7 @@ case $cmd in
     fail "Required key not available" ;;
   pipe)
     if [ -e "$st/pipe-fail-once" ]; then rm -f "$st/pipe-fail-once"; fail "Key has expired"; fi
+    if knob readback && [ -e "$st/rings/1/$1" ]; then fail "Permission denied"; fi
     [ -d "$st/keys/$1" ] || fail "Required key not available"
     expired "$1" && fail "Key has expired"
     cat "$st/keys/$1/payload" ;;
@@ -346,7 +348,7 @@ assert_fallback() {  # label
   esac
   expect_eq "$1 keys left" "$(key_count)" 0
 }
-for knob in setperm timeout link padd; do
+for knob in setperm timeout link padd readback; do
   reset_state
   KEYCTL_FAIL=$knob assert_fallback "store-$knob"
   expect_eq "store-$knob key reads" "$(key_reads)" 1
