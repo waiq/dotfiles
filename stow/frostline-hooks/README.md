@@ -41,6 +41,9 @@ cd ~/.my/dotfiles
    $EDITOR stow/local/.config/frostline/cryptline.env   # set OP_URI_REF and OP_KEY_REF
    ```
 
+   No key in 1Password yet? Set `OP_URI_REF` now and leave `OP_KEY_REF`
+   empty; [First-time setup](#first-time-setup--warm-start) step 2 fills it.
+
 3. Stow both packages. Stow refuses to replace real files, so move
    hand-installed copies to a backup first.
 
@@ -74,8 +77,10 @@ cd ~/.my/dotfiles
 
 ## First-time setup / warm start
 
-Do this once, after [Install](#install) steps 1, 3 and 4, to create the key
-and write the first encrypted record. No step prints the key or the URI.
+Do this once, after [Install](#install) steps 1–4, to create the key and
+write the first encrypted record. No step prints the key or the URI. The
+refs file is stowed as a symlink, so editing it later needs no restow, and
+no hook runs before step 5.
 
 1. **Generate the key straight to the clipboard.** A Cryptline key is 32
    random bytes as standard Base64: 44 characters ending in `=`. The
@@ -90,10 +95,12 @@ and write the first encrypted record. No step prints the key or the URI.
    Once a Cryptline release with `keygen` reaches the flake, the equivalent is
    `cryptline keygen | tr -d '\n' | wl-copy` (same `xclip`/`pbcopy` variants).
 
-   In 1Password, create a dedicated item and add a **concealed** (password
-   type) field, then paste. Don't use 1Password's password generator: a
-   generated password is not a Cryptline key and fails with `not a valid
-   Cryptline key`. Then clear the clipboard:
+   In 1Password, create a dedicated item for the key (for example a Secure
+   Note), add a **concealed** (Password type) field, and paste into it. Don't
+   press Generate. Avoid the Password and Login item types: they fill in a
+   generated value when you create the item, and that value is a password,
+   not a key; it fails with `not a valid Cryptline key`. Then clear the
+   clipboard:
 
    ```bash
    wl-copy --clear                             # Wayland
@@ -115,7 +122,8 @@ and write the first encrypted record. No step prints the key or the URI.
    ( . ~/.config/frostline/cryptline.env; echo "$OP_KEY_REF" )
    ```
 
-3. **Check the stored shape without printing it.** One 1Password approval:
+3. **Check the stored shape without printing it.** This may open the
+   1Password approval window:
 
    ```bash
    ( . ~/.config/frostline/cryptline.env
@@ -123,10 +131,12 @@ and write the first encrypted record. No step prints the key or the URI.
    # 44 chars, 0 non-Base64
    ```
 
-   Anything else (for example `76 chars, 10 non-Base64`) means the field holds
-   a password, not a key: go back to step 1.
+   No output means `op read` failed; read its error above. Anything else
+   (for example `76 chars, 10 non-Base64`) means the field holds a password,
+   not a key: go back to step 1.
 
-4. **Warm the cache.** One 1Password approval, then no more for the TTL:
+4. **Warm the cache.** This reads the key from 1Password (approve if asked);
+   after that, hooks get the key from the cache for the TTL:
 
    ```bash
    frostline-cryptline-key --warm     # cached for 28800s (until 2026-12-29 20:30)
@@ -135,7 +145,9 @@ and write the first encrypted record. No step prints the key or the URI.
 
 5. **Write the first encrypted record.** An existing plaintext record stays
    plaintext until the next write. Refresh it from 1Password through the
-   hooks, then check that the newest record is a Cryptline token:
+   hooks, then check that the newest record is a Cryptline token. The
+   refresh reads the URI with `op` (the URI is never cached), so it may open
+   the approval window again; the key comes from the warm cache:
 
    ```bash
    frostline refresh --key svc-discovery-api/prod/mongodb-uri
@@ -144,9 +156,10 @@ and write the first encrypted record. No step prints the key or the URI.
    # value=cryptline:v1:
    ```
 
-   `grep -o` shows only the prefix, so a record that is still plaintext prints
-   nothing instead of the URI. Earlier plaintext records remain in the
-   history.
+   `history` prints the stored bytes without running hooks, so this shows
+   what is on disk. `grep -o` shows only the prefix, so a record that is
+   still plaintext prints nothing instead of the URI. Earlier plaintext
+   records remain in the history.
 
 6. **Daily use.** Run `frostline-cryptline-key --warm` once at the start of a
    session, and `frostline-cryptline-key --purge` when you step away. See
@@ -253,7 +266,7 @@ own wrapper and credential path.
 | `key reference not found in 1Password` | Wrong `OP_KEY_REF` | Fix the ref in `cryptline.env`. |
 | `1Password authorization failed` | Approval window dismissed or timed out, or 1Password locked | Unlock 1Password, run `--warm`. |
 | `1Password read failed` | Any other `op` failure | Run `--warm` in a terminal to see what `op` asks for. |
-| `not a valid Cryptline key` | The 1Password field holds a password (often a 1Password-generated one), not a 44-character Base64 key | Generate a new key and replace the field ([First-time setup](#first-time-setup--warm-start) step 1, or `cryptline keygen` once available), then `--warm`. |
+| From the hooks or `--warm`: `1Password returned a value that is not a valid Cryptline key …`. From `cryptline` run by hand: `key must be exactly 32 bytes` (v0.1.0) or `CRYPTLINE_KEY must be 32 bytes encoded as standard Base64 (44 characters); generate one with: cryptline keygen` (releases with `keygen`) | The 1Password field holds a password (often a 1Password-generated one), not a 44-character Base64 key | Generate a new key and replace the field ([First-time setup](#first-time-setup--warm-start) step 1, or `cryptline keygen` once available), then `--warm`. |
 | `--status` says `keyring unavailable (uncached): keyctl not found` | `keyutils` not installed | Apply Home Manager with `keyutils`. |
 | `prints the raw key for hooks only` | Ran the helper without an option in a terminal | Use `--status` or `--warm`. |
 | `--status` says `cannot reach keyring @u` | Unusual launch context (see the table above) | Run from a normal terminal; check `keyctl describe @u`. |
