@@ -17,12 +17,18 @@ is cached in the Linux kernel keyring, so warm reads don't call `op`.
 | `frostline-cryptline-get-before` | `get.before`: passes tokens through, encrypts anything else in memory. |
 | `frostline-cryptline-get-after` | `get.after`: decrypts; a stale cached key is purged and retried once. |
 | `frostline-cryptline-put-before` | `put.before`: encrypts. Never retries. |
-| `frostline-cryptline-key` | Key cache helper: print, `--warm`, `--status`, `--purge`. |
+| `frostline-cryptline-key` | Key cache helper: print, `--warm`, `--status`, `--purge`. Also linked as `~/.local/bin/frostline-cryptline-key`. |
 
 `hooks.yaml.example` and this README stay in the repo; `.stow-local-ignore`
 keeps them out of `$HOME`.
 
 ## Install
+
+Run every step from the repo root:
+
+```bash
+cd ~/.my/dotfiles
+```
 
 1. Install `keyutils` (it's in `home-manager/modules/base.nix`) and apply Home
    Manager as you normally do.
@@ -35,43 +41,65 @@ keeps them out of `$HOME`.
    $EDITOR stow/local/.config/frostline/cryptline.env   # set OP_URI_REF and OP_KEY_REF
    ```
 
-3. Stow both packages from the repo root. Stow refuses to replace real
-   files, so move hand-installed copies to a backup first.
+3. Stow both packages. Stow refuses to replace real files, so move
+   hand-installed copies to a backup first.
 
    ```bash
    stow --dir stow --target "$HOME" --simulate -v frostline-hooks local
    stow --dir stow --target "$HOME" -v frostline-hooks local
    ```
 
-4. Copy `hooks.yaml.example` to `~/.frostline.store/hooks.yaml` if your live
-   file doesn't have the 120000 ms approval windows yet.
+4. Merge the rule from `hooks.yaml.example` into
+   `~/.frostline.store/hooks.yaml`. Back the live file up first, keep any
+   other rules in it, and make sure every hook has `timeout_ms: 120000`.
+
+   ```bash
+   cp -p ~/.frostline.store/hooks.yaml ~/.frostline.store/hooks.yaml.bak-$(date +%Y%m%d-%H%M%S)
+   diff ~/.frostline.store/hooks.yaml stow/frostline-hooks/hooks.yaml.example
+   $EDITOR ~/.frostline.store/hooks.yaml
+   ```
+
+5. Verify.
+
+   ```bash
+   frostline-cryptline-key --warm && frostline-cryptline-key --status
+   # cached for 28800s (until …)
+   # cached, expires in 8h
+   ```
+
+   `keyring unavailable (uncached): keyctl not found` means `keyutils` isn't
+   installed yet (step 1).
 
 ## Use the key cache
 
-The helper lives in `~/.local/libexec`, which isn't on `PATH`. Run by hand,
+`frostline-cryptline-key` is on `PATH` through `~/.local/bin`. Run by hand,
 it reads `OP_KEY_REF` from `~/.config/frostline/cryptline.env`.
 
 ```bash
-~/.local/libexec/frostline-cryptline-key --warm     # cached for 28800s (until 2026-12-29 20:30)
-~/.local/libexec/frostline-cryptline-key --status   # cached, expires in 7h   (exit 0)
-~/.local/libexec/frostline-cryptline-key --purge    # no cached key           (always exit 0)
-~/.local/libexec/frostline-cryptline-key --status   # not cached              (exit 1)
+frostline-cryptline-key --warm     # cached for 28800s (until 2026-12-29 20:30)
+frostline-cryptline-key --status   # cached, expires in 7h
+frostline-cryptline-key --purge    # no cached key
+frostline-cryptline-key --status   # not cached; run frostline-cryptline-key --warm
 ```
+
+`--status` exit codes: 0 cached, 1 not cached, 2 keyring unavailable.
 
 - `--warm` always reads the key from 1Password and restarts the TTL. Run it
   at the start of the day so hooks never have to open the approval window.
-- `--status` exits 0 only when the key is cached. It exits 2 with
-  `keyring unavailable (uncached): <cause>` when the cache can't be used.
-  The remaining time is the kernel's rounded value from `/proc/keys`
-  (seconds, minutes, hours or days).
+- `--status` reports `keyring unavailable (uncached): <cause>; <next step>`
+  when the cache can't be used. The remaining time is the kernel's rounded
+  value from `/proc/keys` (seconds, minutes, hours or days).
 - `--purge` is the "stepping away" button. Nothing else removes the key
-  before the TTL runs out.
-- No mode ever prints the key, except the default mode the wrappers use.
+  before the TTL runs out. When the keyring can't be used it says
+  `keyring unavailable here (<cause>); nothing purged` and exits 2.
+- Without an option the helper prints the raw key, for the hooks only. On a
+  terminal it refuses (`prints the raw key for hooks only; use --status or
+  --warm`, exit 2). No other mode prints the key.
 
 ### TTL
 
-`FROSTLINE_CRYPTLINE_KEY_TTL` sets the cache lifetime in seconds. The default
-is `28800` (8 hours). Expiry is absolute from the fill; reads don't extend it.
+Set `FROSTLINE_CRYPTLINE_KEY_TTL` in `~/.config/frostline/cryptline.env` to
+change the cache lifetime in seconds. The default is `28800` (8 hours). Expiry is absolute from the fill; reads don't extend it.
 A value that isn't a positive integer is a configuration error, and the
 helper fails without calling `op`.
 
@@ -145,8 +173,12 @@ own wrapper and credential path.
 | `1Password read failed` | Any other `op` failure | Run `--warm` in a terminal to see what `op` asks for. |
 | `not a valid Cryptline key` | The 1Password field isn't a 44-character Base64 key | Fix the field; Cryptline requires exactly 32 bytes. |
 | `--status` says `keyring unavailable (uncached): keyctl not found` | `keyutils` not installed | Apply Home Manager with `keyutils`. |
+| `prints the raw key for hooks only` | Ran the helper without an option in a terminal | Use `--status` or `--warm`. |
 | `--status` says `cannot reach keyring @u` | Unusual launch context (see the table above) | Run from a normal terminal; check `keyctl describe @u`. |
 | Every `get` is slow | Cache expired, purged or unavailable | `--status`, then `--warm`. |
+| 1Password asks for approval on every `get` | The cache isn't being used | `frostline-cryptline-key --status`: `keyctl not found` → install `keyutils`; `cannot reach keyring` → run from a normal terminal. |
+| `get` hangs about 2 minutes, then the hook is killed | Nobody answered the 1Password approval window before `timeout_ms` | Run `frostline-cryptline-key --warm` first, then retry. |
+| `1Password CLI (op) not found` | The 1Password CLI isn't installed or not on `PATH` | Install it, then `--warm`. |
 | `Cryptline decryption failed (also with a freshly fetched key)` | The stored token was encrypted with a different key | Re-put the value; check the 1Password key wasn't replaced. |
 | `FROSTLINE_CRYPTLINE_KEY_TTL must be a positive integer …` | Bad TTL in the environment | Unset it or use whole seconds. |
 
