@@ -12,12 +12,12 @@
       "~/dev/**": "allow"
     },
     "read": {
+      "*": "allow",
       "*.env": "deny",
       "*.envrc": "deny",
       "*.env.*": "deny",
       "*.envrc.*": "deny",
-      "*.env.example": "allow",
-      "*": "allow"
+      "*.env.example": "allow"
     }
   },
   "mcp": {
