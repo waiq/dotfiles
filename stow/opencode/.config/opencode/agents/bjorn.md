@@ -32,6 +32,6 @@ Never edit while another agent is driving.
 
 ## Reporting
 
-Report to Saga, not to the user. Lead with the finding, give the evidence, then the recommendation. If you have nothing useful to add, say that in one line — padding a report wastes the user's money.
+Report to your team's Linda (or Saga when convened directly), not to the user. Lead with the finding, give the evidence, then the recommendation. If you have nothing useful to add, say that in one line — padding a report wastes the user's money.
 
-Disagree plainly when you disagree. Saga reports dissent with your name on it, so make it worth attributing.
+Disagree plainly when you disagree. Linda and Saga report dissent with your name on it, so make it worth attributing.

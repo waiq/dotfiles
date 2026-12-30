@@ -31,7 +31,7 @@ Follow [workflow.md](workflow.md). For ticket-based work:
 
 - Confirm all blockers are `done`.
 - Set `Status: claimed` or `Status: in-progress`.
-- Set `Claimed by` to `OPENCODE-RAGNAR` plus any visible session identifier if available.
+- Set `Claimed by` to `OPENCODE-SAGA` plus any visible session identifier if available.
 - Set `Claimed at` to the current timestamp.
 - Add an `activity.md` entry.
 

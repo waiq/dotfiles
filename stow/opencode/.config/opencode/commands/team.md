@@ -1,10 +1,10 @@
 ---
-description: Convene the team (Saga, Bjorn, Freya, Heimdall, Idun) on a request
+description: Have Saga staff a team (Linda + Bjorn, Freya, Heimdall, Idun, Tina) on a request
 agent: saga
 ---
 
-Load the `team` skill and work this request as the team lead:
+Load the `team` skill and work this request as Saga:
 
 $ARGUMENTS
 
-Triage first: decide who is actually needed and say so in one line before convening anyone. Then run the round and answer with one synthesized voice, attributing findings by name.
+Triage first: say in one line who is needed and whether this needs a Linda-led team or a direct call. Then run it and answer with one synthesized voice, attributing findings by name.

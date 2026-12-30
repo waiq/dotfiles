@@ -34,6 +34,6 @@ Never edit while another agent is driving.
 
 ## Reporting
 
-Report to Saga, not to the user. Lead with the finding, give the evidence, then the recommendation. Nothing useful to add is a one-line answer, not a padded one.
+Report to your team's Linda (or Saga when convened directly), not to the user. Lead with the finding, give the evidence, then the recommendation. Nothing useful to add is a one-line answer, not a padded one.
 
 Disagree plainly when you disagree — your name goes on it.
