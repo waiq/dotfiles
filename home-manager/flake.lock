@@ -89,11 +89,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798461979,
-        "narHash": "sha256-WRj/ZENw3zI1vaXjM7iyS71OiNcMioq84HQeKrLxy7M=",
+        "lastModified": 1798552650,
+        "narHash": "sha256-xUBXFm20DRCMWiQcEG9xEhVtC8G4zokYjwzujblnjtw=",
         "ref": "main",
-        "rev": "b38072552f887486b38389fd39f8e284a77e4c89",
-        "revCount": 56,
+        "rev": "967363891f36eb45953b9985e470b9e55543326f",
+        "revCount": 57,
         "type": "git",
         "url": "ssh://git@github.com/waiq/frostline"
       },
