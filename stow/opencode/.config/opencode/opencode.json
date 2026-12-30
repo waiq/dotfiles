@@ -4,22 +4,13 @@
   "default_agent": "saga",
   "plugins": ["@datadog/opencode-plugin", "./plugins/notify"],
   "skills": ["~/dev/readly-skills/skills"],
-  "permission": {
-    "external_directory": {
-      "~/.config/opencode/**": "allow",
-      "~/.opencode/**": "allow",
-      "~/vaults/Brains/**": "allow",
-      "~/dev/**": "allow"
-    },
-    "read": {
-      "*": "allow",
-      "*.env": "deny",
-      "*.envrc": "deny",
-      "*.env.*": "deny",
-      "*.envrc.*": "deny",
-      "*.env.example": "allow"
-    }
-  },
+  "permissions": [
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.envrc", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.envrc.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" }
+  ],
   "mcp": {
     "servers": {
       "gitlab": {
